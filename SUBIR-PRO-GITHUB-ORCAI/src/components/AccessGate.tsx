@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Lock } from 'lucide-react';
+import { getSupportWhatsappUrl } from '../utils/format';
 import { HardHatLogo } from './Logo';
 
 // Senha de acesso ao aplicativo (troque aqui quando precisar)
@@ -66,6 +67,18 @@ export const AccessGate: React.FC<AccessGateProps> = ({ onUnlock }) => {
         >
           Entrar
         </button>
+
+        <p className="text-base text-[#5A6068] leading-relaxed">
+          A senha chegou no seu WhatsApp junto com o link. Não achou?{' '}
+          <a
+            href={getSupportWhatsappUrl()}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-bold text-[#F47B20] underline"
+          >
+            Fale com a gente
+          </a>
+        </p>
       </form>
     </div>
   );

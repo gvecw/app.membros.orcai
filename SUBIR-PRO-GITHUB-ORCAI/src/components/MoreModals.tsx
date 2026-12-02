@@ -7,11 +7,9 @@ import {
   ChevronRight,
   Copy,
   Download,
-  FileSignature,
   Hammer,
   HardHat,
   HelpCircle,
-  Lock,
   MessageCircle,
   MessageSquare,
   Plus,
@@ -21,7 +19,6 @@ import {
   Table,
   Trash2,
   Upload,
-  Wallet,
   X,
 } from 'lucide-react';
 import { BRAZILIAN_STATES, getStatePriceFactor, OBJECTION_SCRIPTS, SERVICE_CATEGORIES } from '../data/services';
@@ -190,33 +187,6 @@ export const MoreModals: React.FC<MoreModalsProps> = ({
                         <p className="text-sm text-[#6E757C]">{item.sub}</p>
                       </div>
                     </button>
-                  );
-                })}
-              </div>
-
-              {/* Contratos e Financeiro (Em breve) */}
-              <div className="grid grid-cols-2 gap-3">
-                {[
-                  { icon: FileSignature, title: 'Contratos' },
-                  { icon: Wallet, title: 'Financeiro' },
-                ].map((locked) => {
-                  const Icon = locked.icon;
-                  return (
-                    <div
-                      key={locked.title}
-                      className="card-obra p-4 space-y-2 opacity-80"
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="w-10 h-10 rounded-xl bg-slate-100 text-[#0B2A3C] flex items-center justify-center">
-                          <Icon className="w-5 h-5" />
-                        </div>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#F47B20]/15 text-[#F47B20] px-2.5 py-1 text-xs font-bold">
-                          <Lock className="w-3 h-3" />
-                          Em breve
-                        </span>
-                      </div>
-                      <p className="font-bold text-base text-[#0B2A3C]">{locked.title}</p>
-                    </div>
                   );
                 })}
               </div>

@@ -1,6 +1,6 @@
 export type TabId = 'orcar' | 'orcamentos' | 'contratos' | 'financeiro' | 'mais';
 
-export type QuoteStatus = 'Rascunho' | 'Enviado' | 'Aprovado' | 'Recusado';
+export type QuoteStatus = 'Rascunho' | 'Pronto' | 'Enviado' | 'Aprovado' | 'Recusado';
 
 export type HeaderTheme = 'Grafite' | 'Azul obra' | 'Tijolo' | 'Verde';
 
@@ -67,6 +67,9 @@ export interface Quote {
   travelFixed: number;
   travelKm: number;
   debrisRemoval: number;
+  helperEnabled?: boolean;
+  helperDailyRate?: number;
+  helperDays?: number;
   materialMode: 'client' | 'contractor';
   materialAdminFeePct: number;
   materialCostEstimate: number;

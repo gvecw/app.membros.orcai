@@ -70,6 +70,15 @@ export const DEFAULT_SERVICES: ServiceDefinition[] = [
       { id: 'escada-leque', name: 'Escada em L ou U / cascata', unit: 'degrau', min: 185, fair: 245, premium: 320, prodPerDay: 1.5 },
     ],
   },
+  {
+    id: 'muro-arrimo',
+    category: 'Estrutura',
+    name: 'Muro de arrimo',
+    variants: [
+      { id: 'arrimo-bloco', name: 'Muro de arrimo em bloco estrutural preenchido', unit: 'm²', min: 95, fair: 128, premium: 168, prodPerDay: 4.5 },
+      { id: 'arrimo-concreto', name: 'Muro de arrimo em concreto armado / pedra', unit: 'm²', min: 140, fair: 185, premium: 245, prodPerDay: 3 },
+    ],
+  },
 
   // Carpintaria
   {
@@ -171,6 +180,15 @@ export const DEFAULT_SERVICES: ServiceDefinition[] = [
       { id: 'soleira-granito', name: 'Soleira ou peitoril de granito/mármore', unit: 'm', min: 45, fair: 62, premium: 82, prodPerDay: 8 },
     ],
   },
+  {
+    id: 'rejunte',
+    category: 'Piso e porcelanato',
+    name: 'Rejunte',
+    variants: [
+      { id: 'rejuntar-novo', name: 'Rejuntar piso ou revestimento novo', unit: 'm²', min: 10, fair: 14, premium: 19, prodPerDay: 25 },
+      { id: 'trocar-rejunte', name: 'Trocar rejunte antigo (raspar e rejuntar)', unit: 'm²', min: 18, fair: 25, premium: 34, prodPerDay: 14 },
+    ],
+  },
 
   // Azulejo e revestimento
   {
@@ -214,6 +232,16 @@ export const DEFAULT_SERVICES: ServiceDefinition[] = [
       { id: 'ponto-agua-fria', name: 'Ponto de água fria (rasgo, tubulação e fechamento)', unit: 'ponto', min: 120, fair: 160, premium: 210, prodPerDay: 3 },
       { id: 'ponto-esgoto', name: 'Ponto de esgoto / ralo com caixa sifonada', unit: 'ponto', min: 135, fair: 180, premium: 240, prodPerDay: 2.5 },
       { id: 'caixa-dagua', name: 'Instalar caixa d’água (até 1.000 L)', unit: 'un', min: 240, fair: 320, premium: 420, prodPerDay: 1.5 },
+    ],
+  },
+  {
+    id: 'fossa-caixas',
+    category: 'Hidráulica',
+    name: 'Fossa, caixa de gordura e caixa de inspeção',
+    variants: [
+      { id: 'caixa-gordura-inspecao', name: 'Caixa de gordura / inspeção em alvenaria', unit: 'un', min: 220, fair: 295, premium: 390, prodPerDay: 1.5 },
+      { id: 'fossa-alvenaria', name: 'Fossa séptica / sumidouro em alvenaria', unit: 'un', min: 850, fair: 1150, premium: 1500, prodPerDay: 0.35 },
+      { id: 'fossa-pre-moldada', name: 'Instalação de fossa / caixa pré-moldada', unit: 'un', min: 320, fair: 430, premium: 560, prodPerDay: 1 },
     ],
   },
 
@@ -287,12 +315,29 @@ export const DEFAULT_SERVICES: ServiceDefinition[] = [
   {
     id: 'area-externa',
     category: 'Área externa',
-    name: 'Calçada, muro e área externa',
+    name: 'Calçada e muro completo',
     variants: [
       { id: 'calcada-concreto', name: 'Calçada de concreto desempenado', unit: 'm²', min: 38, fair: 52, premium: 68, prodPerDay: 12 },
-      { id: 'piso-intertravado', name: 'Assentar piso intertravado / bloquete', unit: 'm²', min: 36, fair: 48, premium: 64, prodPerDay: 14 },
       { id: 'muro-completo', name: 'Muro completo (alicerce + alvenaria + chapisco)', unit: 'm²', min: 65, fair: 88, premium: 116, prodPerDay: 6 },
-      { id: 'churrasqueira', name: 'Construção de churrasqueira de alvenaria', unit: 'un', min: 850, fair: 1150, premium: 1500, prodPerDay: 0.35 },
+    ],
+  },
+  {
+    id: 'piso-intertravado-svc',
+    category: 'Área externa',
+    name: 'Piso intertravado / bloquete',
+    variants: [
+      { id: 'bloquete-padrao', name: 'Piso intertravado / bloquete padrão (calçada ou quintal)', unit: 'm²', min: 36, fair: 48, premium: 64, prodPerDay: 14 },
+      { id: 'bloquete-pesado', name: 'Piso intertravado pesado (garagem / veículos)', unit: 'm²', min: 44, fair: 58, premium: 78, prodPerDay: 11 },
+    ],
+  },
+  {
+    id: 'churrasqueira-alvenaria',
+    category: 'Área externa',
+    name: 'Churrasqueira de alvenaria',
+    variants: [
+      { id: 'churrasqueira-simples', name: 'Churrasqueira simples de tijolo à vista', unit: 'un', min: 750, fair: 1000, premium: 1350, prodPerDay: 0.4 },
+      { id: 'churrasqueira-bancada', name: 'Churrasqueira com bancada / pia integrada', unit: 'un', min: 1200, fair: 1600, premium: 2100, prodPerDay: 0.25 },
+      { id: 'churrasqueira-trio', name: 'Churrasqueira com forno e fogão a lenha', unit: 'un', min: 1900, fair: 2550, premium: 3350, prodPerDay: 0.16 },
     ],
   },
 

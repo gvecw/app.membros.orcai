@@ -15,6 +15,10 @@ const TRADES = [
   'Pintor',
   'Eletricista',
   'Encanador',
+  'Gesseiro / Drywall',
+  'Azulejista / Assentador',
+  'Mestre de obras',
+  'Carpinteiro',
   'Faço de tudo',
 ] as const;
 
@@ -30,6 +34,7 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
   const [whatsapp, setWhatsapp] = useState(settings.whatsapp || '');
   const [dailyTarget, setDailyTarget] = useState('250');
   const [showDailyHelper, setShowDailyHelper] = useState(false);
+  const [usedHelper, setUsedHelper] = useState(false);
 
   // Daily helper inputs
   const [monthlyNet, setMonthlyNet] = useState(settings.dailyRateConfig.targetMonthlyNet || 3500);
@@ -65,7 +70,15 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
   const handleFinish = () => {
     const desiredDaily = Math.max(50, Number(dailyTarget) || 250);
     const days = Math.max(1, workDays || 20);
-    const updatedConfig = showDailyHelper
+    const fixedCosts =
+      settings.dailyRateConfig.transportMonthly +
+      settings.dailyRateConfig.toolsMonthly +
+      settings.dailyRateConfig.phoneMonthly +
+      (settings.dailyRateConfig.includeMei ? 86.05 : 0) +
+      settings.dailyRateConfig.otherMonthly;
+    const reserveFactor = 1 + settings.dailyRateConfig.reservePct / 100;
+
+    const updatedConfig = usedHelper
       ? {
           ...settings.dailyRateConfig,
           targetMonthlyNet: monthlyNet,
@@ -76,9 +89,16 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
         }
       : {
           ...settings.dailyRateConfig,
-          targetMonthlyNet: Math.round(desiredDaily * days * 0.78),
+          targetMonthlyNet: Math.max(
+            0,
+            Number(((desiredDaily * days) / reserveFactor - fixedCosts).toFixed(2))
+          ),
           workingDaysPerMonth: days,
         };
+
+    const finalDaily = usedHelper
+      ? Math.round(calculateMinimumDailyRate(updatedConfig).dailyRate)
+      : Math.round(desiredDaily);
 
     onComplete({
       ...settings,
@@ -88,6 +108,10 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
       city: city.trim(),
       whatsapp: whatsapp.trim(),
       dailyRateConfig: updatedConfig,
+      customPriceOverrides: {
+        ...settings.customPriceOverrides,
+        'diaria-pedreiro': finalDaily,
+      },
     });
   };
 
@@ -240,7 +264,10 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
                 className="campo text-lg"
                 placeholder="Ex.: 250"
                 value={dailyTarget}
-                onChange={(e) => setDailyTarget(e.target.value)}
+                onChange={(e) => {
+                  setDailyTarget(e.target.value);
+                  setUsedHelper(false);
+                }}
               />
 
               <button
@@ -289,23 +316,33 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
                       />
                     </div>
                   </div>
-                  <div className="rounded-xl bg-[#0B2A3C] text-white p-3 flex items-center justify-between">
-                    <div>
-                      <p className="text-xs text-slate-300">Sua diária calculada:</p>
-                      <p className="text-xl font-extrabold text-[#F47B20]">
-                        {formatCurrency(helperResult.dailyRate)}
-                      </p>
+                  <div className="rounded-xl bg-[#0B2A3C] text-white p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs text-slate-300">Sua diária calculada:</p>
+                        <p className="text-xl font-extrabold text-[#F47B20]">
+                          {formatCurrency(helperResult.dailyRate)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDailyTarget(String(Math.round(helperResult.dailyRate)));
+                          setUsedHelper(true);
+                          setShowDailyHelper(false);
+                        }}
+                        className="rounded-xl bg-[#F47B20] text-white px-4 py-2 text-sm font-bold shrink-0"
+                      >
+                        Usar esse valor
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDailyTarget(String(Math.round(helperResult.dailyRate)));
-                        setShowDailyHelper(false);
-                      }}
-                      className="rounded-xl bg-[#F47B20] text-white px-4 py-2 text-sm font-bold"
-                    >
-                      Usar esse valor
-                    </button>
+                    <p className="text-xs text-slate-200 leading-relaxed">
+                      Conta: ({formatCurrency(monthlyNet)} limpo + {formatCurrency(monthlyExpenses)}{' '}
+                      gastos
+                      {settings.dailyRateConfig.includeMei ? ' + R$ 86,05 MEI' : ''} +{' '}
+                      {settings.dailyRateConfig.reservePct}% reserva) ÷ {workDays} dias ={' '}
+                      {formatCurrency(helperResult.dailyRate)}/dia
+                    </p>
                   </div>
                 </div>
               )}

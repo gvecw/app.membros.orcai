@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Check, Copy, Plus } from 'lucide-react';
+import type { QuoteItem } from '../types';
 
 type MaterialTab =
   | 'piso'
@@ -22,35 +23,120 @@ const TABS: { id: MaterialTab; label: string }[] = [
   { id: 'tinta', label: 'Tinta' },
 ];
 
+function mapQuoteItemToTab(item: QuoteItem): {
+  tab: MaterialTab;
+  blocoTipo?: '14x19x39' | '9x19x19';
+  rebocoTipo?: 'chapisco' | 'reboco';
+} | null {
+  if (
+    item.serviceId === 'levantar-parede' ||
+    item.variantId === 'muro-completo'
+  ) {
+    return {
+      tab: 'blocos',
+      blocoTipo: item.variantId === 'tijolo-8f' ? '9x19x19' : '14x19x39',
+    };
+  }
+  if (item.serviceId === 'chapisco') {
+    return { tab: 'reboco', rebocoTipo: 'chapisco' };
+  }
+  if (item.serviceId === 'reboco') {
+    return { tab: 'reboco', rebocoTipo: 'reboco' };
+  }
+  if (item.serviceId === 'contrapiso') {
+    return { tab: 'contrapiso' };
+  }
+  if (item.serviceId === 'assentar-piso' || item.serviceId === 'azulejo-parede') {
+    return { tab: 'piso' };
+  }
+  if (item.variantId === 'massa-corrida' || item.variantId === 'massa-acrilica') {
+    return { tab: 'massa' };
+  }
+  if (item.serviceId === 'pintura') {
+    return { tab: 'tinta' };
+  }
+  if (item.serviceId === 'laje-concreto' || item.variantId === 'calcada-concreto') {
+    return { tab: 'concreto' };
+  }
+  return null;
+}
+
 export const MaterialCalculators: React.FC<{
   onAddToQuote?: (title: string, summary: string) => void;
   defaultArea?: number;
-}> = ({ onAddToQuote, defaultArea = 20 }) => {
-  const [tab, setTab] = useState<MaterialTab>('piso');
+  quoteItems?: QuoteItem[];
+}> = ({ onAddToQuote, defaultArea = 20, quoteItems = [] }) => {
+  const initialMapping = useMemo(() => {
+    let firstTab: MaterialTab = 'piso';
+    let foundFirst = false;
+    let initPiso = defaultArea;
+    let initBloco = defaultArea;
+    let initBlocoTipo: '14x19x39' | '9x19x19' = '14x19x39';
+    let initReboco = defaultArea;
+    let initRebocoTipo: 'chapisco' | 'reboco' = 'reboco';
+    let initContra = defaultArea;
+    let initMassa = defaultArea;
+    let initTinta = defaultArea;
+
+    for (const item of quoteItems) {
+      const m = mapQuoteItemToTab(item);
+      if (!m) continue;
+      if (!foundFirst) {
+        firstTab = m.tab;
+        foundFirst = true;
+      }
+      if (m.tab === 'piso') initPiso = item.quantity;
+      if (m.tab === 'blocos') {
+        initBloco = item.quantity;
+        if (m.blocoTipo) initBlocoTipo = m.blocoTipo;
+      }
+      if (m.tab === 'reboco') {
+        initReboco = item.quantity;
+        if (m.rebocoTipo) initRebocoTipo = m.rebocoTipo;
+      }
+      if (m.tab === 'contrapiso') initContra = item.quantity;
+      if (m.tab === 'massa') initMassa = item.quantity;
+      if (m.tab === 'tinta') initTinta = item.quantity;
+    }
+
+    return {
+      firstTab,
+      initPiso,
+      initBloco,
+      initBlocoTipo,
+      initReboco,
+      initRebocoTipo,
+      initContra,
+      initMassa,
+      initTinta,
+    };
+  }, [quoteItems, defaultArea]);
+
+  const [tab, setTab] = useState<MaterialTab>(initialMapping.firstTab);
   const [copied, setCopied] = useState(false);
 
   // Piso
-  const [pisoArea, setPisoArea] = useState(defaultArea);
+  const [pisoArea, setPisoArea] = useState(initialMapping.initPiso);
   const [m2Caixa, setM2Caixa] = useState(2.2);
   const [diagonal, setDiagonal] = useState(false);
   const [juntaMm, setJuntaMm] = useState(3);
 
   // Blocos
-  const [blocoArea, setBlocoArea] = useState(defaultArea);
-  const [blocoTipo, setBlocoTipo] = useState<'14x19x39' | '9x19x19'>('14x19x39');
+  const [blocoArea, setBlocoArea] = useState(initialMapping.initBloco);
+  const [blocoTipo, setBlocoTipo] = useState<'14x19x39' | '9x19x19'>(initialMapping.initBlocoTipo);
 
   // Chapisco / Reboco
-  const [rebocoArea, setRebocoArea] = useState(defaultArea);
-  const [rebocoTipo, setRebocoTipo] = useState<'chapisco' | 'reboco'>('reboco');
+  const [rebocoArea, setRebocoArea] = useState(initialMapping.initReboco);
+  const [rebocoTipo, setRebocoTipo] = useState<'chapisco' | 'reboco'>(initialMapping.initRebocoTipo);
   const [rebocoEspessura, setRebocoEspessura] = useState<1 | 1.75 | 2.5 | 3.5>(2.5);
   const [semCal, setSemCal] = useState(false);
 
   // Contrapiso
-  const [contraArea, setContraArea] = useState(defaultArea);
+  const [contraArea, setContraArea] = useState(initialMapping.initContra);
   const [contraEspessura, setContraEspessura] = useState(3);
 
   // Massa corrida
-  const [massaArea, setMassaArea] = useState(defaultArea);
+  const [massaArea, setMassaArea] = useState(initialMapping.initMassa);
   const [massaDemaos, setMassaDemaos] = useState<1 | 2 | 3>(2);
   const [massaEmbalagem, setMassaEmbalagem] = useState<'lata' | 'galao' | 'saco'>('lata');
 
@@ -67,7 +153,7 @@ export const MaterialCalculators: React.FC<{
   const [ferroPrecoKg, setFerroPrecoKg] = useState(0);
 
   // Tinta
-  const [tintaArea, setTintaArea] = useState(defaultArea);
+  const [tintaArea, setTintaArea] = useState(initialMapping.initTinta);
   const [tintaDemaos, setTintaDemaos] = useState<1 | 2 | 3>(2);
   const [tintaEmb, setTintaEmb] = useState<'18' | '3.6' | '0.9'>('18');
   const [tintaMargem, setTintaMargem] = useState<0 | 10 | 20>(10);
@@ -224,6 +310,42 @@ export const MaterialCalculators: React.FC<{
 
   return (
     <div className="space-y-4">
+      {quoteItems.length > 0 && (
+        <div className="flex gap-1.5 overflow-x-auto pb-1">
+          {quoteItems.map((it) => {
+            const m = mapQuoteItemToTab(it);
+            if (!m) return null;
+            return (
+              <button
+                key={it.id}
+                type="button"
+                onClick={() => {
+                  setTab(m.tab);
+                  if (m.tab === 'blocos') {
+                    setBlocoArea(it.quantity);
+                    if (m.blocoTipo) setBlocoTipo(m.blocoTipo);
+                  } else if (m.tab === 'reboco') {
+                    setRebocoArea(it.quantity);
+                    if (m.rebocoTipo) setRebocoTipo(m.rebocoTipo);
+                  } else if (m.tab === 'contrapiso') {
+                    setContraArea(it.quantity);
+                  } else if (m.tab === 'piso') {
+                    setPisoArea(it.quantity);
+                  } else if (m.tab === 'massa') {
+                    setMassaArea(it.quantity);
+                  } else if (m.tab === 'tinta') {
+                    setTintaArea(it.quantity);
+                  }
+                }}
+                className="shrink-0 rounded-full bg-[#F47B20]/15 text-[#0B2A3C] px-3 py-1.5 text-xs font-bold"
+              >
+                {it.clientLabel} · {it.quantity} {it.unit}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div className="flex gap-1.5 overflow-x-auto pb-1">
         {TABS.map((t) => (
           <button

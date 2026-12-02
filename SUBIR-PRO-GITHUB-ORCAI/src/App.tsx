@@ -20,6 +20,7 @@ import { FullBuildModal } from './components/FullBuildModal';
 import { HardHatLogo } from './components/Logo';
 import { MoreModals, type MoreSubScreen } from './components/MoreModals';
 import { OnboardingSetup } from './components/OnboardingSetup';
+import { PdfPreviewModal } from './components/PdfPreviewModal';
 import { QuoteWizard } from './components/QuoteWizard';
 import { DEFAULT_SERVICES, DEFAULT_USER_SETTINGS } from './data/services';
 import type {
@@ -34,8 +35,11 @@ import type {
   UserSettings,
 } from './types';
 import {
+  buildQuoteTextSummary,
   formatCurrency,
+  formatPhoneBR,
   formatShortDate,
+  formatWholeDays,
   getGreeting,
   getQuoteTotals,
   getSupportWhatsappUrl,
@@ -43,10 +47,15 @@ import {
 } from './utils/format';
 
 const STORAGE_KEY = 'orcai_v1';
+const DEMO_STORAGE_KEY = 'orcai_demo';
+const IS_DEMO_MODE =
+  typeof window !== 'undefined' && /^\/demo\/?$/i.test(window.location.pathname);
+const ACTIVE_STORAGE_KEY = IS_DEMO_MODE ? DEMO_STORAGE_KEY : STORAGE_KEY;
 
 function loadState<T>(key: string, fallback: T): T {
   try {
-    const raw = localStorage.getItem(`${STORAGE_KEY}_${key}`);
+    if (IS_DEMO_MODE) return fallback;
+    const raw = localStorage.getItem(`${ACTIVE_STORAGE_KEY}_${key}`);
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
@@ -55,11 +64,157 @@ function loadState<T>(key: string, fallback: T): T {
 
 function saveState<T>(key: string, value: T) {
   try {
-    localStorage.setItem(`${STORAGE_KEY}_${key}`, JSON.stringify(value));
+    localStorage.setItem(`${ACTIVE_STORAGE_KEY}_${key}`, JSON.stringify(value));
   } catch {
     // ignore quota errors
   }
 }
+
+const DEMO_SETTINGS: UserSettings = {
+  ...DEFAULT_USER_SETTINGS,
+  name: 'Valdir Souza',
+  whatsapp: '(62) 99999-0000',
+  state: 'GO',
+  city: 'Anápolis',
+  tradeTitle: 'Pedreiro',
+};
+
+const DEMO_QUOTES: Quote[] = [
+  {
+    id: 'demo-q-1',
+    number: 1,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    status: 'Pronto',
+    clientName: 'Dona Cida',
+    clientWhatsapp: '(62) 99811-2233',
+    clientAddress: 'Bairro Jundiaí - Anápolis/GO',
+    items: [
+      {
+        id: 'demo-i-1',
+        serviceId: 'levantar-parede',
+        variantId: 'tijolo-8f',
+        name: 'Tijolo cerâmico 8 furos (meia vez)',
+        clientLabel: 'Levantar parede (tijolo 8 furos)',
+        unit: 'm²',
+        quantity: 25,
+        difficulty: 'Normal',
+        above3m: false,
+        urgent: false,
+        hardAccess: false,
+        tier: 'Recomendado',
+        unitPrice: 52,
+        totalPrice: 1300,
+        estimatedDays: 3.1,
+      },
+      {
+        id: 'demo-i-2',
+        serviceId: 'chapisco',
+        variantId: 'chapisco-comum',
+        name: 'Chapisco comum em parede',
+        clientLabel: 'Chapisco comum em parede',
+        unit: 'm²',
+        quantity: 25,
+        difficulty: 'Normal',
+        above3m: false,
+        urgent: false,
+        hardAccess: false,
+        tier: 'Recomendado',
+        unitPrice: 14,
+        totalPrice: 350,
+        estimatedDays: 0.7,
+      },
+      {
+        id: 'demo-i-3',
+        serviceId: 'reboco',
+        variantId: 'reboco-interno',
+        name: 'Reboco interno desempenado',
+        clientLabel: 'Reboco interno desempenado',
+        unit: 'm²',
+        quantity: 25,
+        difficulty: 'Normal',
+        above3m: false,
+        urgent: false,
+        hardAccess: false,
+        tier: 'Recomendado',
+        unitPrice: 36,
+        totalPrice: 900,
+        estimatedDays: 2.1,
+      },
+    ],
+    travelMode: 'none',
+    travelFixed: 0,
+    travelKm: 0,
+    debrisRemoval: 0,
+    materialMode: 'client',
+    materialAdminFeePct: 10,
+    materialCostEstimate: 0,
+    materialNotes: [],
+    paymentTerms: 'Entrada de 30%',
+    paymentMethods: ['Pix', 'Dinheiro'],
+    executionDays: 6,
+    validityDays: 15,
+    warranty: '90 dias sobre a mão de obra',
+    notes: 'Valores sem material',
+    globalAdjustPct: 0,
+    headerTheme: 'Grafite',
+    pdfShowItemPrice: true,
+    pdfShowUnitPrice: false,
+    pdfShowDeadline: true,
+    pdfShowQr: false,
+    pdfShowSignature: true,
+  },
+  {
+    id: 'demo-q-2',
+    number: 2,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    status: 'Aprovado',
+    clientName: 'Seu João',
+    clientWhatsapp: '(62) 99744-5566',
+    clientAddress: 'Vila Jaiara - Anápolis/GO',
+    items: [
+      {
+        id: 'demo-i-4',
+        serviceId: 'assentar-piso',
+        variantId: 'piso-ceramico',
+        name: 'Piso cerâmico comum (até 60×60)',
+        clientLabel: 'Assentar piso cerâmico',
+        unit: 'm²',
+        quantity: 30,
+        difficulty: 'Normal',
+        above3m: false,
+        urgent: false,
+        hardAccess: false,
+        tier: 'Recomendado',
+        unitPrice: 49,
+        totalPrice: 1470,
+        estimatedDays: 3,
+      },
+    ],
+    travelMode: 'none',
+    travelFixed: 0,
+    travelKm: 0,
+    debrisRemoval: 0,
+    materialMode: 'client',
+    materialAdminFeePct: 10,
+    materialCostEstimate: 0,
+    materialNotes: [],
+    paymentTerms: 'À vista',
+    paymentMethods: ['Pix'],
+    executionDays: 3,
+    validityDays: 15,
+    warranty: '90 dias sobre a mão de obra',
+    notes: '',
+    globalAdjustPct: 0,
+    headerTheme: 'Grafite',
+    pdfShowItemPrice: true,
+    pdfShowUnitPrice: false,
+    pdfShowDeadline: true,
+    pdfShowQr: false,
+    pdfShowSignature: true,
+  },
+];
 
 const INITIAL_SAMPLE_QUOTE: Quote = {
   id: 'q-sample-1',
@@ -96,28 +251,35 @@ const INITIAL_SAMPLE_QUOTE: Quote = {
 
 export function App() {
   const [accessUnlocked, setAccessUnlocked] = useState<boolean>(() =>
-    loadState('access_unlocked', false)
+    IS_DEMO_MODE ? true : loadState('access_unlocked', false)
   );
   const [activeTab, setActiveTab] = useState<TabId>('orcar');
   const [settings, setSettings] = useState<UserSettings>(() =>
-    loadState('settings', DEFAULT_USER_SETTINGS)
+    IS_DEMO_MODE ? DEMO_SETTINGS : loadState('settings', DEFAULT_USER_SETTINGS)
   );
-  const [services, setServices] = useState<ServiceDefinition[]>(() =>
-    loadState('services', DEFAULT_SERVICES)
-  );
+  const [services, setServices] = useState<ServiceDefinition[]>(() => {
+    if (IS_DEMO_MODE) return DEFAULT_SERVICES;
+    const saved = loadState<ServiceDefinition[]>('services', DEFAULT_SERVICES);
+    const savedIds = new Set(saved.map((s) => s.id));
+    const missing = DEFAULT_SERVICES.filter((d) => !savedIds.has(d.id));
+    return missing.length > 0 ? [...saved, ...missing] : saved;
+  });
   const [quotes, setQuotes] = useState<Quote[]>(() =>
-    loadState<Quote[]>('quotes', []).filter(
-      (q) => !(q.status === 'Rascunho' && q.items.length === 0)
-    )
+    IS_DEMO_MODE
+      ? DEMO_QUOTES
+      : loadState<Quote[]>('quotes', []).filter(
+          (q) => !(q.status === 'Rascunho' && q.items.length === 0)
+        )
   );
   const [onboardingDone, setOnboardingDone] = useState<boolean>(() => {
+    if (IS_DEMO_MODE) return true;
     const savedFlag = loadState<boolean | null>('onboarding_done', null);
     if (savedFlag !== null) return savedFlag;
     const savedSettings = loadState<UserSettings>('settings', DEFAULT_USER_SETTINGS);
     return Boolean(savedSettings.name && savedSettings.city && savedSettings.state);
   });
   const [tutorialSeen, setTutorialSeen] = useState<boolean>(() =>
-    loadState('tutorial_done', false)
+    IS_DEMO_MODE ? true : loadState('tutorial_done', false)
   );
   const [guidedMode, setGuidedMode] = useState(false);
   const [receipts, setReceipts] = useState<Receipt[]>(() => loadState('receipts', []));
@@ -137,6 +299,7 @@ export function App() {
   const [quoteSearch, setQuoteSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'Todos' | QuoteStatus>('Todos');
   const [openMenuQuoteId, setOpenMenuQuoteId] = useState<string | null>(null);
+  const [pdfPreviewQuote, setPdfPreviewQuote] = useState<Quote | null>(null);
 
   // Financeiro new entry
   const [finDesc, setFinDesc] = useState('');
@@ -152,6 +315,37 @@ export function App() {
   useEffect(() => saveState('tutorial_done', tutorialSeen), [tutorialSeen]);
   useEffect(() => saveState('onboarding_done', onboardingDone), [onboardingDone]);
   useEffect(() => saveState('access_unlocked', accessUnlocked), [accessUnlocked]);
+
+  useEffect(() => {
+    if (!IS_DEMO_MODE) return;
+    const clearDemo = () => {
+      for (const k of [
+        'settings',
+        'services',
+        'quotes',
+        'receipts',
+        'finance',
+        'trash',
+        'tutorial_done',
+        'onboarding_done',
+        'access_unlocked',
+      ]) {
+        localStorage.removeItem(`${DEMO_STORAGE_KEY}_${k}`);
+      }
+    };
+    window.addEventListener('beforeunload', clearDemo);
+    window.addEventListener('pagehide', clearDemo);
+    return () => {
+      clearDemo();
+      window.removeEventListener('beforeunload', clearDemo);
+      window.removeEventListener('pagehide', clearDemo);
+    };
+  }, []);
+
+  const nonEmptyQuotes = useMemo(
+    () => quotes.filter((q) => q.items.length > 0),
+    [quotes]
+  );
 
   const editingQuote = quotes.find((q) => q.id === editingQuoteId) || null;
   const latestDraft = quotes.find((q) => q.status === 'Rascunho' && q.items.length > 0);
@@ -235,17 +429,17 @@ export function App() {
 
   const filteredQuotes = useMemo(() => {
     const search = quoteSearch.trim().toLowerCase();
-    return quotes.filter((q) => {
+    return nonEmptyQuotes.filter((q) => {
       if (statusFilter !== 'Todos' && q.status !== statusFilter) return false;
       if (!search) return true;
 
-  return (
+      return (
         q.clientName.toLowerCase().includes(search) ||
         padQuoteNumber(q.number).includes(search) ||
         q.items.some((it) => it.name.toLowerCase().includes(search))
       );
     });
-  }, [quotes, quoteSearch, statusFilter]);
+  }, [nonEmptyQuotes, quoteSearch, statusFilter]);
 
   const headerTitle =
     activeTab === 'orcar'
@@ -273,6 +467,11 @@ export function App() {
 
   return (
     <div className="min-h-screen flex flex-col pb-32">
+      {IS_DEMO_MODE && (
+        <div className="bg-[#0E2A3C] text-white text-center text-xs font-bold py-1.5 px-4 tracking-wide">
+          Modo demonstração
+        </div>
+      )}
       {/* Top Banner */}
       <header className="bg-[#0B2A3C] text-white px-4 py-3.5">
         <div className="max-w-lg mx-auto flex items-center justify-between">
@@ -372,7 +571,8 @@ export function App() {
               {/* Single-Strip Monthly Summary */}
               <div className="card-obra px-5 py-4 text-center">
                 <p className="text-base font-bold text-[#0B2A3C]">
-                  Este mês: {quotes.length} {quotes.length === 1 ? 'orçamento' : 'orçamentos'} ·{' '}
+                  Este mês: {nonEmptyQuotes.length}{' '}
+                  {nonEmptyQuotes.length === 1 ? 'orçamento' : 'orçamentos'} ·{' '}
                   <span className="text-[#F47B20]">{formatCurrency(approvedThisMonth)} fechados</span>
                 </p>
               </div>
@@ -403,7 +603,7 @@ export function App() {
                   <p className="titulo text-2xl mt-0.5">{formatCurrency(approvedThisMonth)}</p>
                 </div>
                 <div className="card-obra p-3.5">
-                  <p className="text-[10px] font-bold uppercase text-[#6E757C]">Taxa de aprovação</p>
+                  <p className="text-[10px] font-bold uppercase text-[#6E757C]">Orçamentos que fecharam</p>
                   <p className="titulo text-2xl mt-0.5">{approvalRate}</p>
                 </div>
               </div>
@@ -420,11 +620,11 @@ export function App() {
               </div>
 
               <div className="flex gap-1.5 overflow-x-auto pb-1">
-                {(['Todos', 'Rascunho', 'Enviado', 'Aprovado', 'Recusado'] as const).map((st) => {
+                {(['Todos', 'Rascunho', 'Pronto', 'Enviado', 'Aprovado', 'Recusado'] as const).map((st) => {
                   const count =
                     st === 'Todos'
-                      ? quotes.length
-                      : quotes.filter((q) => q.status === st).length;
+                      ? nonEmptyQuotes.length
+                      : nonEmptyQuotes.filter((q) => q.status === st).length;
 
   return (
                     <button
@@ -476,30 +676,54 @@ export function App() {
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between pt-1 border-t border-[#E2E8F0]">
-                        <select
-                          value={q.status}
-                          onChange={(e) =>
+                      <div className="grid grid-cols-2 gap-2.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
                             setQuotes(
                               quotes.map((x) =>
-                                x.id === q.id ? { ...x, status: e.target.value as QuoteStatus } : x
+                                x.id === q.id ? { ...x, status: 'Aprovado' } : x
                               )
                             )
                           }
-                          className="text-xs font-semibold bg-[#F4F6F8] border border-[#DCE3EA] rounded-lg px-2.5 py-1.5"
+                          className={`min-h-[48px] rounded-2xl font-bold text-base transition ${
+                            q.status === 'Aprovado'
+                              ? 'bg-[#2E7D4F] text-white'
+                              : 'bg-[#F4F6F8] text-[#0B2A3C]'
+                          }`}
                         >
-                          <option value="Rascunho">Rascunho</option>
-                          <option value="Enviado">Enviado</option>
-                          <option value="Aprovado">Aprovado</option>
-                          <option value="Recusado">Recusado</option>
-                        </select>
+                          Fechou ✅
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setQuotes(
+                              quotes.map((x) =>
+                                x.id === q.id ? { ...x, status: 'Recusado' } : x
+                              )
+                            )
+                          }
+                          className={`min-h-[48px] rounded-2xl font-bold text-base transition ${
+                            q.status === 'Recusado'
+                              ? 'bg-red-600 text-white'
+                              : 'bg-[#F4F6F8] text-[#0B2A3C]'
+                          }`}
+                        >
+                          Não fechou ❌
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="text-xs font-bold bg-[#F4F6F8] text-[#5A6068] px-3 py-1 rounded-full">
+                          {q.status}
+                        </span>
 
                         <button
                           type="button"
                           onClick={() =>
                             setOpenMenuQuoteId(openMenuQuoteId === q.id ? null : q.id)
                           }
-                          className="flex items-center gap-1 text-xs font-semibold text-[#5A6068] px-2 py-1 rounded-lg hover:bg-[#F4F6F8]"
+                          className="flex items-center gap-1 text-sm font-semibold text-[#5A6068] px-2.5 py-1.5 rounded-xl hover:bg-[#F4F6F8]"
                         >
                           <MoreVertical className="w-4 h-4" />
                           opções
@@ -507,28 +731,58 @@ export function App() {
                       </div>
 
                       {openMenuQuoteId === q.id && (
-                        <div className="absolute right-4 bottom-12 z-20 bg-white border border-[#DCE3EA] rounded-xl shadow-lg py-1.5 w-52 text-xs font-semibold">
+                        <div className="absolute right-4 bottom-12 z-20 bg-white border border-[#DCE3EA] rounded-2xl shadow-lg py-1.5 w-56 text-sm font-semibold">
                           <button
                             type="button"
                             onClick={() => {
                               setEditingQuoteId(q.id);
                               setOpenMenuQuoteId(null);
                             }}
-                            className="w-full text-left px-3.5 py-2 hover:bg-[#F4F6F8]"
+                            className="w-full text-left px-4 py-2.5 hover:bg-[#F4F6F8]"
                           >
                             Abrir e editar
                           </button>
                           <button
                             type="button"
+                            onClick={() => {
+                              setPdfPreviewQuote(q);
+                              setOpenMenuQuoteId(null);
+                            }}
+                            className="w-full text-left px-4 py-2.5 hover:bg-[#F4F6F8]"
+                          >
+                            Ver PDF
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const summary = buildQuoteTextSummary(q, settings, services);
+                              const phone = q.clientWhatsapp.replace(/\D/g, '');
+                              const url = phone
+                                ? `https://wa.me/55${phone}?text=${encodeURIComponent(summary)}`
+                                : `https://wa.me/?text=${encodeURIComponent(summary)}`;
+                              window.open(url, '_blank', 'noopener,noreferrer');
+                              setQuotes(
+                                quotes.map((x) =>
+                                  x.id === q.id ? { ...x, status: 'Enviado' } : x
+                                )
+                              );
+                              setOpenMenuQuoteId(null);
+                            }}
+                            className="w-full text-left px-4 py-2.5 hover:bg-[#F4F6F8]"
+                          >
+                            Mandar de novo no WhatsApp
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => duplicateQuote(q, true)}
-                            className="w-full text-left px-3.5 py-2 hover:bg-[#F4F6F8]"
+                            className="w-full text-left px-4 py-2.5 hover:bg-[#F4F6F8]"
                           >
                             + Fazer um adicional
                           </button>
                           <button
                             type="button"
                             onClick={() => duplicateQuote(q, false)}
-                            className="w-full text-left px-3.5 py-2 hover:bg-[#F4F6F8]"
+                            className="w-full text-left px-4 py-2.5 hover:bg-[#F4F6F8]"
                           >
                             Duplicar
                           </button>
@@ -585,7 +839,7 @@ export function App() {
                         <button
                           type="button"
                           onClick={() => {
-                            const texto = `CONTRATO DE PRESTAÇÃO DE SERVIÇOS\n\nCONTRATADO: ${settings.name} (${settings.tradeTitle}) - ${settings.whatsapp}\nCONTRATANTE: ${q.clientName || 'Cliente'}\nLOCAL: ${q.clientAddress || 'A definir'}\n\nOBJETO: Execução dos serviços descritos no Orçamento nº ${padQuoteNumber(q.number)}, no valor total de ${formatCurrency(tot)}.\nPRAZO ESTIMADO: ${q.executionDays} dia(s).\nPAGAMENTO: ${q.paymentTerms} (${q.paymentMethods.join(', ')}).\nGARANTIA: ${q.warranty}.\n\n${settings.city}/${settings.state}, ${new Date().toLocaleDateString('pt-BR')}.`;
+                            const texto = `CONTRATO DE PRESTAÇÃO DE SERVIÇOS\n\nCONTRATADO: ${settings.name} (${settings.tradeTitle}) - ${formatPhoneBR(settings.whatsapp)}\nCONTRATANTE: ${q.clientName || 'Cliente'}\nLOCAL: ${q.clientAddress || 'A definir'}\n\nOBJETO: Execução dos serviços descritos no Orçamento nº ${padQuoteNumber(q.number)}, no valor total de ${formatCurrency(tot)}.\nPRAZO ESTIMADO: ${formatWholeDays(q.executionDays)}.\nPAGAMENTO: ${q.paymentTerms} (${q.paymentMethods.join(', ')}).\nGARANTIA: ${q.warranty}.\n\n${settings.city}/${settings.state}, ${new Date().toLocaleDateString('pt-BR')}.`;
                             navigator.clipboard.writeText(texto);
                             alert('Contrato copiado para a área de transferência!');
                           }}
@@ -742,7 +996,7 @@ export function App() {
           {(
             [
               { id: 'orcar' as const, label: 'Início', icon: Home },
-              { id: 'orcamentos' as const, label: 'Orçamentos', icon: FileText, badge: quotes.length },
+              { id: 'orcamentos' as const, label: 'Orçamentos', icon: FileText, badge: nonEmptyQuotes.length },
               { id: 'mais' as const, label: 'Mais', icon: Menu },
             ] as const
           ).map((tab) => {
@@ -906,7 +1160,7 @@ export function App() {
               'tutorial_done',
               'onboarding_done',
             ]) {
-              localStorage.removeItem(`${STORAGE_KEY}_${k}`);
+              localStorage.removeItem(`${ACTIVE_STORAGE_KEY}_${k}`);
             }
             setSettings(DEFAULT_USER_SETTINGS);
             setServices(DEFAULT_SERVICES);
@@ -999,6 +1253,30 @@ export function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* In-App PDF Viewer from Meus orçamentos */}
+      {pdfPreviewQuote && (
+        <PdfPreviewModal
+          quote={pdfPreviewQuote}
+          settings={settings}
+          services={services}
+          onClose={() => setPdfPreviewQuote(null)}
+          onSendWhatsApp={() => {
+            const summary = buildQuoteTextSummary(pdfPreviewQuote, settings, services);
+            const phone = pdfPreviewQuote.clientWhatsapp.replace(/\D/g, '');
+            const url = phone
+              ? `https://wa.me/55${phone}?text=${encodeURIComponent(summary)}`
+              : `https://wa.me/?text=${encodeURIComponent(summary)}`;
+            window.open(url, '_blank', 'noopener,noreferrer');
+            setQuotes(
+              quotes.map((x) =>
+                x.id === pdfPreviewQuote.id ? { ...x, status: 'Enviado' } : x
+              )
+            );
+            setPdfPreviewQuote(null);
+          }}
+        />
       )}
 
       {/* Novidades Modal */}

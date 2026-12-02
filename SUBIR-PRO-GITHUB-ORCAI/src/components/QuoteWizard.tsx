@@ -37,12 +37,16 @@ import {
   buildQuoteTextSummary,
   formatCurrency,
   formatFullDate,
-  generateQuotePdf,
+  formatPhoneBR,
+  formatServiceItemLabel,
+  formatWholeDays,
   getQuoteTotals,
   HEADER_THEMES,
   padQuoteNumber,
 } from '../utils/format';
 import { MaterialCalculators } from './MaterialCalculators';
+import { PdfPreviewModal } from './PdfPreviewModal';
+import { parseVoiceQuoteText } from '../utils/voiceParser';
 
 interface QuoteWizardProps {
   quote: Quote;
@@ -79,6 +83,10 @@ function prioritizeCategoriesByTrade(trade: string): string[] {
     eletricista: ['Elétrica', 'Instalações e reparos', 'Forro e drywall'],
     encanador: ['Hidráulica', 'Louças e instalações', 'Impermeabilização', 'Instalações e reparos'],
     pedreiro: ['Estrutura', 'Reboco', 'Piso e porcelanato', 'Azulejo e revestimento'],
+    gesseiro: ['Forro e drywall', 'Pintura e massa', 'Reboco'],
+    azulejista: ['Piso e porcelanato', 'Azulejo e revestimento', 'Impermeabilização'],
+    mestre: ['Estrutura', 'Empreitada', 'Reboco', 'Piso e porcelanato'],
+    carpinteiro: ['Carpintaria', 'Portas e janelas', 'Estrutura'],
   };
   const top = Object.entries(priorityMap).find(([k]) => t.includes(k))?.[1] || [];
   return [...top, ...all.filter((c) => !top.includes(c))];
@@ -107,12 +115,17 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
     Boolean(quote.clientWhatsapp || quote.clientAddress)
   );
 
-  // Voice / Mic modal
+  // Voice / Mic modal & "Entendi isso:" review
   const [showVoiceModal, setShowVoiceModal] = useState(false);
   const [voiceText, setVoiceText] = useState('');
   const [micListening, setMicListening] = useState(false);
   const [micErrorMsg, setMicErrorMsg] = useState('');
   const voiceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [showVoiceReview, setShowVoiceReview] = useState(false);
+  const [voiceReviewItems, setVoiceReviewItems] = useState<QuoteItem[]>([]);
+  const [voiceReviewClient, setVoiceReviewClient] = useState<string | undefined>(undefined);
+  const [voiceUnrecognized, setVoiceUnrecognized] = useState<string[]>([]);
+  const [pickingUnrecognizedIdx, setPickingUnrecognizedIdx] = useState<number | null>(null);
 
   // Catalog & selected service/variant
   const [searchTerm, setSearchTerm] = useState('');
@@ -123,9 +136,11 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
 
   // Screen 3, 4, 5 state
   const [measureMode, setMeasureMode] = useState<'area' | 'measure'>('area');
-  const [qty, setQty] = useState<number>(20);
-  const [dimW, setDimW] = useState<number>(5);
-  const [dimH, setDimH] = useState<number>(3);
+  const [qtyInput, setQtyInput] = useState<string>('');
+  const [walls, setWalls] = useState<{ id: string; w: number; h: number }[]>([
+    { id: 'w-1', w: 5, h: 3 },
+  ]);
+  const [deductions, setDeductions] = useState<{ id: string; w: number; h: number }[]>([]);
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('Normal');
   const [above3m, setAbove3m] = useState(false);
   const [urgent, setUrgent] = useState(false);
@@ -143,6 +158,7 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
   const [showMatCalc, setShowMatCalc] = useState(false);
   const [showMoreExtras, setShowMoreExtras] = useState(false);
   const [showAdjustments, setShowAdjustments] = useState(false);
+  const [showPdfPreview, setShowPdfPreview] = useState(false);
 
   const totals = getQuoteTotals(quote, settings);
   const orderedCategories = useMemo(
@@ -155,19 +171,50 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
     [services, settings.disabledServiceIds]
   );
 
+function normalizeSearchText(str: string): string {
+  return str
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+const SEARCH_SYNONYMS: { terms: string[]; serviceIds: string[] }[] = [
+  { terms: ['quebrar parede', 'derrubar', 'demolir', 'quebrar'], serviceIds: ['demolicao'] },
+  { terms: ['rejunte', 'rejuntar'], serviceIds: ['assentar-piso', 'azulejo-parede'] },
+  { terms: ['tijolo', 'bloco', 'alvenaria', 'levantar muro'], serviceIds: ['levantar-parede', 'area-externa'] },
+  { terms: ['massa', 'emboco'], serviceIds: ['reboco'] },
+  { terms: ['laje'], serviceIds: ['laje-concreto'] },
+  { terms: ['ceramica', 'piso'], serviceIds: ['assentar-piso'] },
+];
+
   const filteredServices = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
+    const q = normalizeSearchText(searchTerm);
     if (!q) return activeServices;
-    return activeServices.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.category.toLowerCase().includes(q) ||
-        s.variants.some((v) => v.name.toLowerCase().includes(q))
-    );
+
+    const synonymServiceIds = new Set<string>();
+    for (const rule of SEARCH_SYNONYMS) {
+      if (rule.terms.some((t) => t.includes(q) || q.includes(t))) {
+        rule.serviceIds.forEach((id) => synonymServiceIds.add(id));
+      }
+    }
+
+    return activeServices.filter((s) => {
+      if (synonymServiceIds.has(s.id)) return true;
+      return (
+        normalizeSearchText(s.name).includes(q) ||
+        normalizeSearchText(s.category).includes(q) ||
+        s.variants.some((v) => normalizeSearchText(v.name).includes(q))
+      );
+    });
   }, [activeServices, searchTerm]);
 
+  const wallsTotal = walls.reduce((s, item) => s + item.w * item.h, 0);
+  const deductionsTotal = deductions.reduce((s, item) => s + item.w * item.h, 0);
+  const measuredNetArea = Math.max(0, Number((wallsTotal - deductionsTotal).toFixed(2)));
+
   const effectiveQty =
-    measureMode === 'area' ? qty : Number((dimW * dimH).toFixed(2));
+    measureMode === 'area' ? Math.max(0, Number(qtyInput.replace(',', '.')) || 0) : measuredNetArea;
 
   const startServiceConfig = (
     svc: ServiceDefinition,
@@ -180,7 +227,7 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
     if (existing) {
       setEditingItem(existing);
       setMeasureMode('area');
-      setQty(existing.quantity);
+      setQtyInput(String(existing.quantity));
       setDifficulty(existing.difficulty);
       setAbove3m(existing.above3m);
       setUrgent(existing.urgent);
@@ -190,9 +237,10 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
     } else {
       setEditingItem(null);
       setMeasureMode('area');
-      setQty(variant.unit === 'un' || variant.unit === 'dia' || variant.unit === 'ponto' ? 1 : 20);
-      setDimW(5);
-      setDimH(3);
+      const lastItemQty = quote.items[quote.items.length - 1]?.quantity;
+      setQtyInput(lastItemQty ? String(lastItemQty) : '');
+      setWalls([{ id: 'w-1', w: 5, h: 3 }]);
+      setDeductions([]);
       setDifficulty('Normal');
       setAbove3m(false);
       setUrgent(false);
@@ -295,47 +343,56 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
   const handleParseVoice = () => {
     const txt = voiceText.trim();
     if (!txt) return;
-    const updated = { ...quote };
-    const clientMatch = txt.match(/(?:para|pra|cliente)\s+([A-ZÀ-Úa-zà-ú\s]{2,28})/i);
-    if (clientMatch && !updated.clientName) {
-      updated.clientName = clientMatch[1].trim().split(/[,.]/)[0];
-    }
-    const areaMatch = txt.match(/(\d+(?:[.,]\d+)?)\s*(?:m2|m²|metros)/i);
-    const parsedQty = areaMatch ? Number(areaMatch[1].replace(',', '.')) : 20;
-
-    const matchedSvc = activeServices.find((s) =>
-      txt.toLowerCase().includes(s.name.toLowerCase().split(' ')[0])
+    const stateFactor = getStatePriceFactor(settings.state);
+    const { clientName, items, unrecognized } = parseVoiceQuoteText(
+      txt,
+      activeServices,
+      stateFactor
     );
-    if (matchedSvc) {
-      const v = matchedSvc.variants[0];
-      const stateFactor = getStatePriceFactor(settings.state);
-      const unitP = Math.round(v.fair * stateFactor);
-      const item: QuoteItem = {
-        id: `item-${Date.now()}`,
-        serviceId: matchedSvc.id,
-        variantId: v.id,
-        name: v.name,
-        clientLabel: v.name,
-        unit: v.unit,
-        quantity: parsedQty,
-        difficulty: 'Normal',
-        above3m: false,
-        urgent: false,
-        hardAccess: false,
-        tier: 'Recomendado',
-        unitPrice: unitP,
-        totalPrice: Math.round(unitP * parsedQty),
-        estimatedDays: Math.max(1, Math.ceil(parsedQty / v.prodPerDay)),
-      };
-      updated.items = [...updated.items, item];
+    setVoiceReviewClient(clientName);
+    setVoiceReviewItems(items);
+    setVoiceUnrecognized(unrecognized);
+    setShowVoiceModal(false);
+    setShowVoiceReview(true);
+  };
+
+  const getItemTierPrices = (item: QuoteItem, quantity: number) => {
+    const svc = services.find((s) => s.id === item.serviceId);
+    const vr = svc?.variants.find((v) => v.id === item.variantId);
+    const stateFactor = getStatePriceFactor(settings.state);
+    const minUnit = vr ? Math.round(vr.min * stateFactor) : Math.round(item.unitPrice * 0.75);
+    const fairUnit =
+      (vr && settings.customPriceOverrides[vr.id]) ??
+      (vr ? Math.round(vr.fair * stateFactor) : item.unitPrice);
+    const premUnit = vr ? Math.round(vr.premium * stateFactor) : Math.round(item.unitPrice * 1.3);
+    return {
+      minUnit,
+      fairUnit,
+      premUnit,
+      minTotal: Math.round(minUnit * quantity),
+      fairTotal: Math.round(fairUnit * quantity),
+      premTotal: Math.round(premUnit * quantity),
+    };
+  };
+
+  const handleConfirmVoiceReview = () => {
+    const updated = { ...quote };
+    if (voiceReviewClient && !updated.clientName) {
+      updated.clientName = voiceReviewClient;
+    }
+    if (voiceReviewItems.length > 0) {
+      updated.items = [...updated.items, ...voiceReviewItems];
       updated.executionDays = Math.max(
         1,
         Math.ceil(updated.items.reduce((s, i) => s + i.estimatedDays, 0))
       );
+      updated.updatedAt = new Date().toISOString();
     }
     onChange(updated);
-    setShowVoiceModal(false);
+    setShowVoiceReview(false);
     setVoiceText('');
+    setVoiceReviewItems([]);
+    setVoiceUnrecognized([]);
     if (updated.items.length > 0) {
       setScreen(6);
     }
@@ -397,13 +454,13 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
   };
 
   const handleSendWhatsApp = () => {
-    const summary = buildQuoteTextSummary(quote, settings);
+    const summary = buildQuoteTextSummary(quote, settings, services);
     const phone = quote.clientWhatsapp.replace(/\D/g, '');
     const url = phone
       ? `https://wa.me/55${phone}?text=${encodeURIComponent(summary)}`
       : `https://wa.me/?text=${encodeURIComponent(summary)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
-    onSaveAndExit({ ...quote, status: 'Enviado' }, true);
+    onSaveAndExit({ ...quote, status: 'Enviado', updatedAt: new Date().toISOString() }, true);
   };
 
   const stepHelpContent: Record<number, { title: string; text: string; example: string }> = {
@@ -644,6 +701,26 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                 </button>
               </div>
 
+              {/* Empty search state */}
+              {filteredServices.length === 0 && searchTerm.trim() && (
+                <div className="card-obra p-6 text-center space-y-4">
+                  <p className="text-base font-bold text-[#0B2A3C]">
+                    Não achei &lsquo;{searchTerm.trim()}&rsquo;. Quer criar esse serviço?
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomSvcName(searchTerm.trim());
+                      setShowCustomModal(true);
+                    }}
+                    className="btn-principal w-full py-3.5 text-base flex items-center justify-center gap-2"
+                  >
+                    <Plus className="w-5 h-5" />
+                    Criar serviço meu
+                  </button>
+                </div>
+              )}
+
               {/* Big service buttons with icons, prioritized by trade */}
               <div className="space-y-5 pt-1">
                 {orderedCategories.map((cat) => {
@@ -674,11 +751,11 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                             </div>
                             <div className="min-w-0 flex-1">
                               <p className="font-bold text-base text-[#0B2A3C]">{svc.name}</p>
-                              <p className="text-sm text-[#6E757C]">
-                                {svc.variants.length > 1
-                                  ? `${svc.variants.length} opções`
-                                  : `Por ${svc.variants[0].unit}`}
-                              </p>
+                              {svc.variants.length > 1 && (
+                                <p className="text-sm text-[#6E757C]">
+                                  {svc.variants.length} opções
+                                </p>
+                              )}
                             </div>
                             <ArrowRight className="w-5 h-5 text-[#94A3B8] shrink-0" />
                           </button>
@@ -736,8 +813,9 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                     inputMode="decimal"
                     step="0.5"
                     className="campo text-xl font-bold"
-                    value={qty}
-                    onChange={(e) => setQty(Math.max(0, Number(e.target.value)))}
+                    placeholder="Digite o tamanho"
+                    value={qtyInput}
+                    onChange={(e) => setQtyInput(e.target.value)}
                     autoFocus
                   />
                 </div>
@@ -758,45 +836,176 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                       />
                       <line x1="35" y1="108" x2="185" y2="108" stroke="#F47B20" strokeWidth="2.5" />
                       <text x="110" y="124" textAnchor="middle" fontSize="12" fill="#0B2A3C" fontWeight="700">
-                        Comprimento ({dimW} m)
+                        Comprimento ({walls[0]?.w ?? 0} m)
                       </text>
                       <line x1="198" y1="15" x2="198" y2="95" stroke="#F47B20" strokeWidth="2.5" />
                       <text x="206" y="58" fontSize="12" fill="#0B2A3C" fontWeight="700">
-                        {dimH} m
+                        {walls[0]?.h ?? 0} m
                       </text>
                       <text x="110" y="60" textAnchor="middle" fontSize="14" fill="#F47B20" fontWeight="800">
-                        {effectiveQty} m²
+                        {measuredNetArea} m²
                       </text>
                     </svg>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-base font-bold text-[#0B2A3C] mb-1">
-                        Comprimento (m)
-                      </label>
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        step="0.1"
-                        className="campo text-lg font-bold"
-                        value={dimW}
-                        onChange={(e) => setDimW(Math.max(0, Number(e.target.value)))}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-base font-bold text-[#0B2A3C] mb-1">
-                        Altura (m)
-                      </label>
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        step="0.1"
-                        className="campo text-lg font-bold"
-                        value={dimH}
-                        onChange={(e) => setDimH(Math.max(0, Number(e.target.value)))}
-                      />
-                    </div>
+                  {/* Walls */}
+                  <div className="space-y-3">
+                    {walls.map((wItem, idx) => (
+                      <div key={wItem.id} className="rounded-2xl bg-[#F4F6F8] p-3.5 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-sm font-bold text-[#0B2A3C]">
+                            Parede {idx + 1} ({(wItem.w * wItem.h).toFixed(2)} m²)
+                          </span>
+                          {walls.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setWalls(walls.filter((x) => x.id !== wItem.id))}
+                              className="text-xs font-bold text-red-600"
+                            >
+                              Remover
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-xs font-bold text-[#5A6068] mb-1">
+                              Comprimento (m)
+                            </label>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              step="0.1"
+                              className="campo font-bold"
+                              value={wItem.w}
+                              onChange={(e) =>
+                                setWalls(
+                                  walls.map((x) =>
+                                    x.id === wItem.id
+                                      ? { ...x, w: Math.max(0, Number(e.target.value)) }
+                                      : x
+                                  )
+                                )
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-bold text-[#5A6068] mb-1">
+                              Altura (m)
+                            </label>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              step="0.1"
+                              className="campo font-bold"
+                              value={wItem.h}
+                              onChange={(e) =>
+                                setWalls(
+                                  walls.map((x) =>
+                                    x.id === wItem.id
+                                      ? { ...x, h: Math.max(0, Number(e.target.value)) }
+                                      : x
+                                  )
+                                )
+                              }
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setWalls([...walls, { id: `w-${Date.now()}`, w: 4, h: 3 }])
+                      }
+                      className="w-full min-h-[48px] rounded-2xl border border-[#DCE3EA] bg-white px-4 py-2.5 text-base font-bold text-[#0B2A3C]"
+                    >
+                      + Somar outra parede
+                    </button>
+                  </div>
+
+                  {/* Deductions */}
+                  <div className="space-y-2.5">
+                    {deductions.map((dItem, idx) => (
+                      <div key={dItem.id} className="rounded-2xl bg-red-50/70 p-3.5 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-sm font-bold text-red-700">
+                            Desconto {idx + 1} (−{(dItem.w * dItem.h).toFixed(2)} m²)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeductions(deductions.filter((x) => x.id !== dItem.id))
+                            }
+                            className="text-xs font-bold text-red-600"
+                          >
+                            Remover
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="block text-xs font-bold text-[#5A6068] mb-1">
+                              Largura (m)
+                            </label>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              step="0.1"
+                              className="campo font-bold"
+                              value={dItem.w}
+                              onChange={(e) =>
+                                setDeductions(
+                                  deductions.map((x) =>
+                                    x.id === dItem.id
+                                      ? { ...x, w: Math.max(0, Number(e.target.value)) }
+                                      : x
+                                  )
+                                )
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-bold text-[#5A6068] mb-1">
+                              Altura (m)
+                            </label>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              step="0.1"
+                              className="campo font-bold"
+                              value={dItem.h}
+                              onChange={(e) =>
+                                setDeductions(
+                                  deductions.map((x) =>
+                                    x.id === dItem.id
+                                      ? { ...x, h: Math.max(0, Number(e.target.value)) }
+                                      : x
+                                  )
+                                )
+                              }
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDeductions([
+                          ...deductions,
+                          { id: `d-${Date.now()}`, w: 0.8, h: 2.1 },
+                        ])
+                      }
+                      className="w-full min-h-[48px] rounded-2xl border border-[#DCE3EA] bg-white px-4 py-2.5 text-base font-bold text-[#0B2A3C]"
+                    >
+                      − Descontar porta/janela
+                    </button>
+                  </div>
+
+                  {/* Final math summary */}
+                  <div className="rounded-2xl bg-[#0B2A3C] text-white p-3.5 text-center text-sm font-bold">
+                    {deductionsTotal > 0
+                      ? `${wallsTotal.toFixed(2)} m² − ${deductionsTotal.toFixed(2)} m² = ${measuredNetArea} m²`
+                      : `Total medido: ${measuredNetArea} m²`}
                   </div>
                 </div>
               )}
@@ -825,18 +1034,40 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
               <h1 className="titulo text-2xl text-[#0B2A3C]">Como é o serviço?</h1>
 
               <div className="space-y-2.5">
-                {(['Fácil', 'Normal', 'Difícil'] as DifficultyLevel[]).map((d) => (
+                {(
+                  [
+                    {
+                      level: 'Fácil' as DifficultyLevel,
+                      note: `preço ${Math.round((1 - settings.multipliers.facil) * 100)}% menor`,
+                    },
+                    {
+                      level: 'Normal' as DifficultyLevel,
+                      note: 'preço da tabela',
+                    },
+                    {
+                      level: 'Difícil' as DifficultyLevel,
+                      note: `preço ${Math.round((settings.multipliers.dificil - 1) * 100)}% maior`,
+                    },
+                  ] as const
+                ).map(({ level, note }) => (
                   <button
-                    key={d}
+                    key={level}
                     type="button"
-                    onClick={() => setDifficulty(d)}
-                    className={`w-full min-h-[54px] rounded-2xl px-4 text-left text-lg font-bold transition ${
-                      difficulty === d
+                    onClick={() => setDifficulty(level)}
+                    className={`w-full min-h-[60px] rounded-2xl px-4 py-3 text-left transition ${
+                      difficulty === level
                         ? 'bg-[#0B2A3C] text-white'
                         : 'bg-[#F4F6F8] text-[#0B2A3C]'
                     }`}
                   >
-                    {d}
+                    <p className="text-lg font-bold">{level}</p>
+                    <p
+                      className={`text-sm ${
+                        difficulty === level ? 'text-slate-200' : 'text-[#5A6068]'
+                      }`}
+                    >
+                      {note}
+                    </p>
                   </button>
                 ))}
               </div>
@@ -925,7 +1156,7 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                 <div>
                   <h1 className="titulo text-2xl text-[#0B2A3C]">Quanto cobrar?</h1>
                   <p className="text-base text-[#5A6068]">
-                    {selectedVariant.name} · {effectiveQty} {selectedVariant.unit} · Prazo: {days} dia(s)
+                    {selectedVariant.name} · {effectiveQty} {selectedVariant.unit} · Prazo: {formatWholeDays(days)}
                   </p>
                 </div>
 
@@ -943,7 +1174,7 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                           isSelected ? 'ring-3 ring-[#F47B20]' : ''
                         }`}
                       >
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <span className="font-extrabold text-lg text-[#0B2A3C]">
                               {c.recommended ? 'Justo' : c.tierName}
@@ -954,9 +1185,14 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                               </span>
                             )}
                           </div>
-                          <span className="titulo text-2xl text-[#0B2A3C]">
-                            {formatCurrency(c.val)}
-                          </span>
+                          <div className="text-right">
+                            <span className="titulo text-2xl text-[#0B2A3C] block leading-tight">
+                              {formatCurrency(c.val)}
+                            </span>
+                            <span className="text-xs font-bold text-[#F47B20]">
+                              {formatCurrency(effectiveQty > 0 ? c.val / effectiveQty : 0)}/{selectedVariant.unit}
+                            </span>
+                          </div>
                         </div>
                         <p className="text-base text-[#5A6068] mt-1">{c.desc}</p>
                       </button>
@@ -1001,69 +1237,163 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
           })()}
 
           {/* TELA 6: QUER COLOCAR MAIS ALGUM SERVIÇO? */}
-          {screen === 6 && (
-            <div className="card-obra p-6 space-y-5">
-              <h1 className="titulo text-2xl text-[#0B2A3C]">
-                Quer colocar mais algum serviço?
-              </h1>
+          {screen === 6 && (() => {
+            const lastItem = quote.items[quote.items.length - 1];
+            const showPlasterShortcut = lastItem?.serviceId === 'levantar-parede';
+            const handleAddChapiscoAndReboco = () => {
+              if (!lastItem) return;
+              const qArea = lastItem.quantity;
+              const stateFactor = getStatePriceFactor(settings.state);
+              const chapSvc = services.find((s) => s.id === 'chapisco');
+              const rebSvc = services.find((s) => s.id === 'reboco');
+              const chapVar = chapSvc?.variants[0];
+              const rebVar = rebSvc?.variants[0];
+              const newItems: QuoteItem[] = [];
+              const now = Date.now();
+              if (chapSvc && chapVar) {
+                const u = settings.customPriceOverrides[chapVar.id] ?? Math.round(chapVar.fair * stateFactor);
+                newItems.push({
+                  id: `item-${now}-chap`,
+                  serviceId: chapSvc.id,
+                  variantId: chapVar.id,
+                  name: chapVar.name,
+                  clientLabel: chapVar.name,
+                  unit: chapVar.unit,
+                  quantity: qArea,
+                  difficulty: 'Normal',
+                  above3m: false,
+                  urgent: false,
+                  hardAccess: false,
+                  tier: 'Recomendado',
+                  unitPrice: u,
+                  totalPrice: Math.round(u * qArea),
+                  estimatedDays: Math.max(0.5, Number((qArea / Math.max(0.5, chapVar.prodPerDay)).toFixed(1))),
+                });
+              }
+              if (rebSvc && rebVar) {
+                const u = settings.customPriceOverrides[rebVar.id] ?? Math.round(rebVar.fair * stateFactor);
+                newItems.push({
+                  id: `item-${now}-reb`,
+                  serviceId: rebSvc.id,
+                  variantId: rebVar.id,
+                  name: rebVar.name,
+                  clientLabel: rebVar.name,
+                  unit: rebVar.unit,
+                  quantity: qArea,
+                  difficulty: 'Normal',
+                  above3m: false,
+                  urgent: false,
+                  hardAccess: false,
+                  tier: 'Recomendado',
+                  unitPrice: u,
+                  totalPrice: Math.round(u * qArea),
+                  estimatedDays: Math.max(0.5, Number((qArea / Math.max(0.5, rebVar.prodPerDay)).toFixed(1))),
+                });
+              }
+              if (newItems.length > 0) {
+                const updatedItems = [...quote.items, ...newItems];
+                onChange({
+                  ...quote,
+                  items: updatedItems,
+                  executionDays: Math.max(
+                    1,
+                    Math.ceil(updatedItems.reduce((s, i) => s + i.estimatedDays, 0))
+                  ),
+                  updatedAt: new Date().toISOString(),
+                });
+              }
+            };
 
-              {quote.items.length > 0 && (
-                <div className="space-y-2.5">
-                  {quote.items.map((item) => (
-                    <div
-                      key={item.id}
-                      className="rounded-2xl bg-[#F4F6F8] p-4 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-bold text-base text-[#0B2A3C] truncate">
-                          {item.clientLabel}
-                        </p>
-                        <p className="text-sm text-[#5A6068]">
-                          {item.quantity} {item.unit}
-                        </p>
+            return (
+              <div className="card-obra p-6 space-y-5">
+                <h1 className="titulo text-2xl text-[#0B2A3C]">
+                  Quer colocar mais algum serviço?
+                </h1>
+
+                {quote.items.length > 0 && (
+                  <div className="space-y-2.5">
+                    {quote.items.map((item) => (
+                      <div
+                        key={item.id}
+                        onClick={() => {
+                          const svc = services.find((s) => s.id === item.serviceId);
+                          const vr = svc?.variants.find((v) => v.id === item.variantId);
+                          if (svc && vr) startServiceConfig(svc, vr, item);
+                        }}
+                        className="rounded-2xl bg-[#F4F6F8] p-4 flex items-center justify-between gap-3 cursor-pointer hover:ring-2 hover:ring-[#F47B20] transition"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-bold text-base text-[#0B2A3C] truncate">
+                            {item.clientLabel}
+                          </p>
+                          <p className="text-sm text-[#5A6068]">
+                            {item.quantity} {item.unit} · toque para editar
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="font-extrabold text-base text-[#0B2A3C]">
+                            {formatCurrency(item.totalPrice)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onChange({
+                                ...quote,
+                                items: quote.items.filter((x) => x.id !== item.id),
+                              });
+                            }}
+                            aria-label="Remover serviço"
+                            className="p-2 rounded-xl bg-red-50 text-red-600"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="font-extrabold text-base text-[#0B2A3C]">
-                          {formatCurrency(item.totalPrice)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onChange({
-                              ...quote,
-                              items: quote.items.filter((x) => x.id !== item.id),
-                            })
-                          }
-                          aria-label="Remover serviço"
-                          className="p-2 rounded-xl bg-red-50 text-red-600"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
+                )}
+
+                {showPlasterShortcut && (
+                  <button
+                    type="button"
+                    onClick={handleAddChapiscoAndReboco}
+                    className="w-full rounded-2xl bg-orange-50 border border-[#F47B20] p-4 text-left space-y-1 hover:bg-orange-100/70 transition"
+                  >
+                    <p className="text-sm font-bold text-[#F47B20]">Vai rebocar também?</p>
+                    <p className="text-base font-extrabold text-[#0B2A3C]">
+                      + Chapisco e reboco nos mesmos {lastItem.quantity} m²
+                    </p>
+                  </button>
+                )}
+
+                <div className="rounded-2xl bg-[#F4F6F8] p-4 text-center">
+                  <p className="text-lg font-extrabold text-[#0B2A3C]">
+                    Total até agora:{' '}
+                    <span className="text-[#F47B20]">{formatCurrency(totals.finalTotal)}</span>
+                  </p>
                 </div>
-              )}
 
-              <div className="space-y-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setScreen(2)}
-                  className="w-full min-h-[52px] rounded-2xl bg-[#0B2A3C] text-white font-bold text-lg flex items-center justify-center gap-2"
-                >
-                  <Plus className="w-5 h-5" />
-                  Sim, colocar outro
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScreen(7)}
-                  className="btn-principal w-full py-4 text-lg"
-                >
-                  Não, terminar
-                </button>
+                <div className="space-y-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setScreen(2)}
+                    className="w-full min-h-[52px] rounded-2xl bg-[#0B2A3C] text-white font-bold text-lg flex items-center justify-center gap-2"
+                  >
+                    <Plus className="w-5 h-5" />
+                    Sim, colocar outro
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScreen(7)}
+                    className="btn-principal w-full py-4 text-lg"
+                  >
+                    Não, terminar
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* TELA 7: MATERIAL E COMBINADO */}
           {screen === 7 && (
@@ -1132,11 +1462,44 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                 >
                   {showMatCalc ? 'Fechar conta de material' : 'Calcular material para o cliente'}
                 </button>
+
+                {quote.materialNotes.length > 0 && (
+                  <div className="space-y-2 pt-1">
+                    <p className="text-xs font-bold uppercase text-[#6E757C]">
+                      Material (o cliente compra)
+                    </p>
+                    {quote.materialNotes.map((mn) => (
+                      <div
+                        key={mn.id}
+                        className="rounded-2xl bg-[#F4F6F8] p-3 flex items-start justify-between gap-2 text-sm"
+                      >
+                        <div>
+                          <p className="font-bold text-[#0B2A3C]">{mn.title}</p>
+                          <p className="text-[#5A6068]">{mn.summary}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChange({
+                              ...quote,
+                              materialNotes: quote.materialNotes.filter((x) => x.id !== mn.id),
+                            })
+                          }
+                          aria-label="Remover material"
+                          className="p-1 text-red-600 shrink-0"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {showMatCalc && (
                 <MaterialCalculators
                   defaultArea={quote.items[0]?.quantity || 20}
+                  quoteItems={quote.items}
                   onAddToQuote={(title, summary) => {
                     onChange({
                       ...quote,
@@ -1193,6 +1556,79 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                       value={quote.debrisRemoval || ''}
                       onChange={(e) => onChange({ ...quote, debrisRemoval: Number(e.target.value) })}
                     />
+                  </div>
+                  <div className="rounded-2xl bg-[#F4F6F8] p-4 space-y-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !quote.helperEnabled;
+                        onChange({
+                          ...quote,
+                          helperEnabled: next,
+                          helperDailyRate: quote.helperDailyRate ?? 120,
+                          helperDays:
+                            quote.helperDays ?? Math.max(1, Math.ceil(quote.executionDays || 1)),
+                        });
+                      }}
+                      className="w-full flex items-center justify-between gap-3 text-left"
+                    >
+                      <div>
+                        <p className="font-bold text-base text-[#0B2A3C]">Ajudante</p>
+                        <p className="text-sm text-[#5A6068]">Somar diárias do ajudante no orçamento</p>
+                      </div>
+                      <div
+                        className={`w-12 h-7 rounded-full p-1 transition shrink-0 ${
+                          quote.helperEnabled ? 'bg-[#F47B20]' : 'bg-slate-300'
+                        }`}
+                      >
+                        <div
+                          className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                            quote.helperEnabled ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </div>
+                    </button>
+
+                    {quote.helperEnabled && (
+                      <div className="grid grid-cols-2 gap-3 pt-1">
+                        <div>
+                          <label className="block text-sm font-bold text-[#0B2A3C] mb-1">
+                            Diária (R$)
+                          </label>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            className="campo"
+                            value={quote.helperDailyRate ?? 120}
+                            onChange={(e) =>
+                              onChange({
+                                ...quote,
+                                helperDailyRate: Math.max(0, Number(e.target.value)),
+                              })
+                            }
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-bold text-[#0B2A3C] mb-1">
+                            Dias
+                          </label>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            className="campo"
+                            value={
+                              quote.helperDays ?? Math.max(1, Math.ceil(quote.executionDays || 1))
+                            }
+                            onChange={(e) =>
+                              onChange({
+                                ...quote,
+                                helperDays: Math.max(1, Math.ceil(Number(e.target.value) || 1)),
+                              })
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
                   <div>
                     <label className="block text-base font-bold text-[#0B2A3C] mb-1.5">
@@ -1268,7 +1704,7 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                     <p className="text-sm text-slate-200">
                       {settings.tradeTitle} · {settings.city}/{settings.state}
                     </p>
-                    <p className="text-sm text-slate-200">{settings.whatsapp}</p>
+                    <p className="text-sm text-slate-200">{formatPhoneBR(settings.whatsapp)}</p>
                   </div>
                   <div className="text-right">
                     <p className="text-sm font-bold text-[#F47B20]">
@@ -1287,6 +1723,12 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                     <p className="font-bold text-lg text-[#0B2A3C]">
                       {quote.clientName || 'Sem nome'}
                     </p>
+                    {quote.clientWhatsapp && (
+                      <p className="text-sm text-[#5A6068]">{formatPhoneBR(quote.clientWhatsapp)}</p>
+                    )}
+                    {quote.clientAddress && (
+                      <p className="text-sm text-[#5A6068]">{quote.clientAddress}</p>
+                    )}
                   </div>
 
                   <div className="space-y-2.5">
@@ -1296,7 +1738,9 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                         className="flex items-center justify-between gap-2 text-base"
                       >
                         <div className="min-w-0">
-                          <p className="font-semibold text-[#0B2A3C] truncate">{item.clientLabel}</p>
+                          <p className="font-semibold text-[#0B2A3C]">
+                            {formatServiceItemLabel(item, services)}
+                          </p>
                           <p className="text-sm text-[#6E757C]">
                             {item.quantity} {item.unit}
                           </p>
@@ -1306,21 +1750,90 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
                         </span>
                       </div>
                     ))}
+
+                    {totals.travelCost > 0 && (
+                      <div className="flex items-center justify-between gap-2 text-base">
+                        <span className="font-semibold text-[#0B2A3C]">Deslocamento</span>
+                        <span className="font-bold text-[#0B2A3C] shrink-0">
+                          {formatCurrency(totals.travelCost * totals.factor)}
+                        </span>
+                      </div>
+                    )}
+
+                    {quote.debrisRemoval > 0 && (
+                      <div className="flex items-center justify-between gap-2 text-base">
+                        <span className="font-semibold text-[#0B2A3C]">Retirada de entulho</span>
+                        <span className="font-bold text-[#0B2A3C] shrink-0">
+                          {formatCurrency(quote.debrisRemoval * totals.factor)}
+                        </span>
+                      </div>
+                    )}
+
+                    {totals.helperCost > 0 && (
+                      <div className="flex items-center justify-between gap-2 text-base">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[#0B2A3C]">Ajudante</p>
+                          <p className="text-sm text-[#6E757C]">
+                            {formatWholeDays(totals.helperDays)} ×{' '}
+                            {formatCurrency(totals.helperRate * totals.factor)}
+                          </p>
+                        </div>
+                        <span className="font-bold text-[#0B2A3C] shrink-0">
+                          {formatCurrency(totals.helperCost * totals.factor)}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="rounded-2xl bg-[#F4F6F8] p-4 flex items-center justify-between">
-                    <span className="font-bold text-base text-[#0B2A3C]">Total</span>
-                    <span className="titulo text-3xl text-[#F47B20]">
-                      {formatCurrency(totals.finalTotal)}
-                    </span>
+                  <div className="rounded-2xl bg-[#F4F6F8] p-4 space-y-2">
+                    <div className="flex items-center justify-between text-sm font-semibold text-[#5A6068]">
+                      <span>Subtotal dos serviços</span>
+                      <span>{formatCurrency(totals.servicesSubtotal * totals.factor)}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-base text-[#0B2A3C]">Total</span>
+                      <span className="titulo text-3xl text-[#F47B20]">
+                        {formatCurrency(totals.finalTotal)}
+                      </span>
+                    </div>
                   </div>
+
+                  <div className="rounded-2xl bg-[#F4F6F8] p-4 text-sm text-[#0B2A3C] space-y-1.5">
+                    <p>
+                      <strong>Prazo estimado:</strong> {formatWholeDays(quote.executionDays)}
+                    </p>
+                    <p>
+                      <strong>Pagamento:</strong> {quote.paymentTerms} (
+                      {quote.paymentMethods.join(', ') || 'A combinar'})
+                    </p>
+                    <p>
+                      <strong>Validade:</strong> {quote.validityDays} dias
+                    </p>
+                    {quote.warranty && (
+                      <p>
+                        <strong>Garantia:</strong> {quote.warranty}
+                      </p>
+                    )}
+                  </div>
+
+                  {quote.materialNotes.length > 0 && (
+                    <div className="rounded-2xl bg-[#F4F6F8] p-4 text-sm text-[#0B2A3C] space-y-2">
+                      <p className="font-bold text-[#0B2A3C]">Material (o cliente compra)</p>
+                      {quote.materialNotes.map((mn) => (
+                        <div key={mn.id}>
+                          <p className="font-semibold">{mn.title}</p>
+                          <p className="text-[#5A6068]">{mn.summary}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
-                  onClick={() => generateQuotePdf(quote, settings)}
+                  onClick={() => setShowPdfPreview(true)}
                   className="min-h-[52px] rounded-2xl bg-[#0B2A3C] text-white font-bold text-base flex items-center justify-center gap-2"
                 >
                   <Download className="w-5 h-5" />
@@ -1384,7 +1897,15 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
 
               <button
                 type="button"
-                onClick={() => onSaveAndExit(quote, false)}
+                onClick={() =>
+                  onSaveAndExit(
+                    {
+                      ...quote,
+                      status: quote.status === 'Rascunho' ? 'Pronto' : quote.status,
+                    },
+                    false
+                  )
+                }
                 className="btn-principal w-full py-4 text-lg flex items-center justify-center gap-2"
               >
                 <Check className="w-5 h-5" />
@@ -1406,20 +1927,27 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
               </button>
             </div>
             <div className="space-y-2.5">
-              {variantPickerService.variants.map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => startServiceConfig(variantPickerService, v)}
-                  className="w-full card-obra p-4 min-h-[56px] text-left flex items-center justify-between"
-                >
-                  <div>
-                    <p className="font-bold text-base text-[#0B2A3C]">{v.name}</p>
-                    <p className="text-sm text-[#6E757C]">Por {v.unit}</p>
-                  </div>
-                  <ArrowRight className="w-5 h-5 text-[#F47B20] shrink-0" />
-                </button>
-              ))}
+              {variantPickerService.variants.map((v) => {
+                const stateFactor = getStatePriceFactor(settings.state);
+                const fairUnitPrice =
+                  settings.customPriceOverrides[v.id] ?? Math.round(v.fair * stateFactor);
+                return (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => startServiceConfig(variantPickerService, v)}
+                    className="w-full card-obra p-4 min-h-[56px] text-left flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <p className="font-bold text-base text-[#0B2A3C]">{v.name}</p>
+                      <p className="text-sm font-bold text-[#F47B20] mt-0.5">
+                        R$ {fairUnitPrice}/{v.unit}
+                      </p>
+                    </div>
+                    <ArrowRight className="w-5 h-5 text-[#F47B20] shrink-0" />
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -1462,6 +1990,239 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
             <button type="button" onClick={handleParseVoice} className="btn-principal w-full py-3.5 text-base">
               Montar orçamento
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* "Entendi isso:" Voice Review Screen */}
+      {showVoiceReview && (
+        <div className="fixed inset-0 z-50 bg-[#F4F6F8] flex flex-col">
+          <header className="bg-[#0B2A3C] text-white px-4 py-3.5 shrink-0">
+            <div className="max-w-lg mx-auto flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowVoiceReview(false);
+                  setShowVoiceModal(true);
+                }}
+                className="flex items-center gap-1.5 text-base font-bold text-white min-h-[44px]"
+              >
+                <ArrowLeft className="w-5 h-5" />
+                Voltar
+              </button>
+              <span className="titulo text-lg">Entendi isso:</span>
+              <button
+                type="button"
+                onClick={() => setShowVoiceReview(false)}
+                aria-label="Fechar"
+                className="p-1.5 text-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </header>
+
+          <main className="flex-1 overflow-y-auto px-4 py-5 pb-28">
+            <div className="max-w-lg mx-auto space-y-4">
+              {voiceReviewClient && (
+                <div className="card-obra p-4">
+                  <p className="text-xs font-bold uppercase text-[#6E757C]">Cliente</p>
+                  <p className="font-bold text-lg text-[#0B2A3C]">{voiceReviewClient}</p>
+                </div>
+              )}
+
+              {/* Unrecognized segments in red */}
+              {voiceUnrecognized.map((seg, idx) => (
+                <button
+                  key={`${seg}-${idx}`}
+                  type="button"
+                  onClick={() => setPickingUnrecognizedIdx(idx)}
+                  className="w-full rounded-2xl bg-red-50 border border-red-300 p-4 text-left text-red-700 font-bold text-base"
+                >
+                  Não entendi: &lsquo;{seg}&rsquo;. Toque pra escolher o serviço
+                </button>
+              ))}
+
+              {/* Recognized items with editable quantity and Mínimo / Justo / Premium */}
+              {voiceReviewItems.map((item) => {
+                const prices = getItemTierPrices(item, item.quantity);
+                return (
+                  <div key={item.id} className="card-obra p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-base text-[#0B2A3C]">{item.clientLabel}</p>
+                        <p className="text-sm text-[#6E757C]">Unidade: {item.unit}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setVoiceReviewItems(voiceReviewItems.filter((x) => x.id !== item.id))
+                        }
+                        aria-label="Remover item"
+                        className="p-2 rounded-xl bg-red-50 text-red-600 shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <label className="text-sm font-bold text-[#0B2A3C] shrink-0">
+                        Quantidade:
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        step="0.5"
+                        className="campo w-28 font-bold"
+                        value={item.quantity}
+                        onChange={(e) => {
+                          const newQty = Math.max(0, Number(e.target.value));
+                          const nextPrices = getItemTierPrices(item, newQty);
+                          const unitP =
+                            item.tier === 'Mínimo'
+                              ? nextPrices.minUnit
+                              : item.tier === 'Premium'
+                                ? nextPrices.premUnit
+                                : nextPrices.fairUnit;
+                          setVoiceReviewItems(
+                            voiceReviewItems.map((x) =>
+                              x.id === item.id
+                                ? {
+                                    ...x,
+                                    quantity: newQty,
+                                    unitPrice: unitP,
+                                    totalPrice: Math.round(unitP * newQty),
+                                  }
+                                : x
+                            )
+                          );
+                        }}
+                      />
+                      <span className="text-base font-bold text-[#5A6068]">{item.unit}</span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          ['Mínimo', 'Mínimo', prices.minUnit, prices.minTotal],
+                          ['Recomendado', 'Justo', prices.fairUnit, prices.fairTotal],
+                          ['Premium', 'Premium', prices.premUnit, prices.premTotal],
+                        ] as const
+                      ).map(([tierKey, label, unitP, totP]) => {
+                        const selected = item.tier === tierKey;
+                        return (
+                          <button
+                            key={tierKey}
+                            type="button"
+                            onClick={() =>
+                              setVoiceReviewItems(
+                                voiceReviewItems.map((x) =>
+                                  x.id === item.id
+                                    ? {
+                                        ...x,
+                                        tier: tierKey,
+                                        unitPrice: unitP,
+                                        totalPrice: totP,
+                                      }
+                                    : x
+                                )
+                              )
+                            }
+                            className={`rounded-2xl p-2.5 text-center border-2 transition ${
+                              selected
+                                ? 'border-[#F47B20] bg-[#F47B20]/10'
+                                : 'border-[#DCE3EA] bg-white'
+                            }`}
+                          >
+                            <p className="text-xs font-bold text-[#0B2A3C]">{label}</p>
+                            <p className="text-sm font-extrabold text-[#F47B20] mt-0.5">
+                              {formatCurrency(totP)}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </main>
+
+          <div className="fixed bottom-0 inset-x-0 bg-white border-t border-[#E2E8F0] px-4 py-3 z-50">
+            <div className="max-w-lg mx-auto">
+              <button
+                type="button"
+                disabled={voiceReviewItems.length === 0}
+                onClick={handleConfirmVoiceReview}
+                className="btn-principal w-full py-4 text-lg"
+              >
+                Confirmar ({voiceReviewItems.length}{' '}
+                {voiceReviewItems.length === 1 ? 'serviço' : 'serviços'})
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Service Picker for Unrecognized Voice Segment */}
+      {pickingUnrecognizedIdx !== null && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-4">
+          <div className="bg-[#F4F6F8] rounded-3xl w-full max-w-md p-5 space-y-3 max-h-[80vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="titulo text-lg text-[#0B2A3C]">
+                Escolher serviço para &lsquo;{voiceUnrecognized[pickingUnrecognizedIdx]}&rsquo;
+              </h3>
+              <button type="button" onClick={() => setPickingUnrecognizedIdx(null)}>
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="space-y-2">
+              {activeServices.map((svc) => {
+                const v = svc.variants[0];
+                return (
+                  <button
+                    key={svc.id}
+                    type="button"
+                    onClick={() => {
+                      const segText = voiceUnrecognized[pickingUnrecognizedIdx] || '';
+                      const numMatch = segText.match(/(\d+(?:[.,]\d+)?)/);
+                      const q = numMatch ? Number(numMatch[1].replace(',', '.')) : 10;
+                      const stateFactor = getStatePriceFactor(settings.state);
+                      const unitP = Math.round(v.fair * stateFactor);
+                      const newItem: QuoteItem = {
+                        id: `item-${Date.now()}`,
+                        serviceId: svc.id,
+                        variantId: v.id,
+                        name: v.name,
+                        clientLabel: v.name,
+                        unit: v.unit,
+                        quantity: q,
+                        difficulty: 'Normal',
+                        above3m: false,
+                        urgent: false,
+                        hardAccess: false,
+                        tier: 'Recomendado',
+                        unitPrice: unitP,
+                        totalPrice: Math.round(unitP * q),
+                        estimatedDays: Math.max(1, Math.ceil(q / v.prodPerDay)),
+                      };
+                      setVoiceReviewItems([...voiceReviewItems, newItem]);
+                      setVoiceUnrecognized(
+                        voiceUnrecognized.filter((_, i) => i !== pickingUnrecognizedIdx)
+                      );
+                      setPickingUnrecognizedIdx(null);
+                    }}
+                    className="w-full card-obra p-3.5 text-left flex items-center justify-between"
+                  >
+                    <div>
+                      <p className="font-bold text-base text-[#0B2A3C]">{svc.name}</p>
+                      <p className="text-xs text-[#6E757C]">{v.name}</p>
+                    </div>
+                    <ArrowRight className="w-4 h-4 text-[#F47B20] shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -1542,6 +2303,20 @@ export const QuoteWizard: React.FC<QuoteWizardProps> = ({
             </button>
           </div>
         </div>
+      )}
+
+      {/* In-App PDF Viewer */}
+      {showPdfPreview && (
+        <PdfPreviewModal
+          quote={quote}
+          settings={settings}
+          services={services}
+          onClose={() => setShowPdfPreview(false)}
+          onSendWhatsApp={() => {
+            setShowPdfPreview(false);
+            handleSendWhatsApp();
+          }}
+        />
       )}
 
       {/* Exit Modal */}

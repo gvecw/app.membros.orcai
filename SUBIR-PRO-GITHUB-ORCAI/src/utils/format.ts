@@ -1,6 +1,13 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import type { DailyRateConfig, HeaderTheme, Quote, UserSettings } from '../types';
+import type {
+  DailyRateConfig,
+  HeaderTheme,
+  Quote,
+  QuoteItem,
+  ServiceDefinition,
+  UserSettings,
+} from '../types';
 
 // Número do WhatsApp de suporte (troque aqui quando precisar)
 export const SUPPORT_WHATSAPP = '5562000000000';
@@ -22,6 +29,41 @@ export function formatCurrency(value: number): string {
 
 export function padQuoteNumber(num: number): string {
   return String(num).padStart(4, '0');
+}
+
+export function formatPhoneBR(raw: string): string {
+  const digits = (raw || '').replace(/\D/g, '');
+  const local = digits.startsWith('55') && digits.length >= 12 ? digits.slice(2) : digits;
+  if (local.length === 11) {
+    return `(${local.slice(0, 2)}) ${local.slice(2, 7)}-${local.slice(7)}`;
+  }
+  if (local.length === 10) {
+    return `(${local.slice(0, 2)}) ${local.slice(2, 6)}-${local.slice(6)}`;
+  }
+  return raw;
+}
+
+export function formatWholeDays(days: number): string {
+  const rounded = Math.max(1, Math.ceil(days || 1));
+  return `${rounded} ${rounded === 1 ? 'dia' : 'dias'}`;
+}
+
+export function formatServiceItemLabel(
+  item: QuoteItem,
+  services?: ServiceDefinition[]
+): string {
+  const raw = item.name || item.clientLabel;
+  const svc = services?.find((s) => s.id === item.serviceId);
+  if (!svc) return item.clientLabel || raw;
+  const svcLower = svc.name.toLowerCase();
+  const rawLower = raw.toLowerCase();
+  if (rawLower === svcLower || rawLower.startsWith(svcLower)) {
+    return raw;
+  }
+  const detail = raw
+    .replace(/\s*\(([^)]+)\)/g, ', $1')
+    .replace(/^./, (c) => c.toLowerCase());
+  return `${svc.name} (${detail})`;
 }
 
 export function formatShortDate(iso: string): string {
@@ -78,11 +120,15 @@ export function getQuoteTotals(quote: Quote, settings: UserSettings) {
       : quote.travelMode === 'km'
         ? quote.travelKm * settings.kmRate
         : 0;
+  const helperDays = quote.helperDays ?? Math.max(1, Math.ceil(quote.executionDays || 1));
+  const helperRate = quote.helperDailyRate ?? 120;
+  const helperCost = quote.helperEnabled ? helperRate * helperDays : 0;
   const materialAdmin =
     quote.materialMode === 'contractor'
       ? quote.materialCostEstimate * (1 + quote.materialAdminFeePct / 100)
       : 0;
-  const baseTotal = servicesSubtotal + travelCost + quote.debrisRemoval + materialAdmin;
+  const baseTotal =
+    servicesSubtotal + travelCost + quote.debrisRemoval + helperCost + materialAdmin;
   const factor = 1 + (quote.globalAdjustPct || 0) / 100;
   const finalTotal = Math.max(0, baseTotal * factor);
 
@@ -90,6 +136,9 @@ export function getQuoteTotals(quote: Quote, settings: UserSettings) {
     visibleItems,
     servicesSubtotal,
     travelCost,
+    helperCost,
+    helperDays,
+    helperRate,
     materialAdmin,
     baseTotal,
     finalTotal,
@@ -107,8 +156,13 @@ export const HEADER_THEMES: Record<
   Verde: { bg: '#24593C', accent: '#F47B20', rgb: [36, 89, 60], label: 'Verde' },
 };
 
-export function buildQuoteTextSummary(quote: Quote, settings: UserSettings): string {
-  const { visibleItems, travelCost, finalTotal, factor } = getQuoteTotals(quote, settings);
+export function buildQuoteTextSummary(
+  quote: Quote,
+  settings: UserSettings,
+  services?: ServiceDefinition[]
+): string {
+  const { visibleItems, travelCost, helperCost, helperDays, helperRate, finalTotal, factor } =
+    getQuoteTotals(quote, settings);
   const lines = [
     `*ORÇAMENTO Nº ${padQuoteNumber(quote.number)} · Orçaí*`,
     `Profissional: ${settings.name} (${settings.tradeTitle}) - ${settings.city}/${settings.state}`,
@@ -118,7 +172,7 @@ export function buildQuoteTextSummary(quote: Quote, settings: UserSettings): str
     '*Serviços:*',
     ...visibleItems.map(
       (item) =>
-        `• ${item.clientLabel || item.name} (${item.quantity} ${item.unit})${
+        `• ${formatServiceItemLabel(item, services)} (${item.quantity} ${item.unit})${
           quote.pdfShowItemPrice ? ` — ${formatCurrency(item.totalPrice * factor)}` : ''
         }`
     ),
@@ -126,12 +180,22 @@ export function buildQuoteTextSummary(quote: Quote, settings: UserSettings): str
     quote.debrisRemoval > 0
       ? `• Retirada de entulho — ${formatCurrency(quote.debrisRemoval * factor)}`
       : '',
+    helperCost > 0
+      ? `• Ajudante (${formatWholeDays(helperDays)} × ${formatCurrency(helperRate * factor)}) — ${formatCurrency(helperCost * factor)}`
+      : '',
     '',
     `*TOTAL: ${formatCurrency(finalTotal)}*`,
-    quote.pdfShowDeadline ? `Prazo estimado: ${quote.executionDays} dia(s)` : '',
+    quote.pdfShowDeadline ? `Prazo estimado: ${formatWholeDays(quote.executionDays)}` : '',
     `Pagamento: ${quote.paymentTerms} (${quote.paymentMethods.join(', ')})`,
     `Validade: ${quote.validityDays} dias`,
     quote.warranty ? `Garantia: ${quote.warranty}` : '',
+    ...(quote.materialNotes.length > 0
+      ? [
+          '',
+          '*Material (o cliente compra):*',
+          ...quote.materialNotes.map((mn) => `• ${mn.title}: ${mn.summary}`),
+        ]
+      : []),
     quote.notes ? `\nObs.: ${quote.notes}` : '',
     settings.showMadeWithBadge ? '\nFeito com Orçaí' : '',
   ];
@@ -154,13 +218,24 @@ async function loadOrcaiIconDataUrl(): Promise<string | null> {
   }
 }
 
-export async function generateQuotePdf(quote: Quote, settings: UserSettings) {
+async function buildQuotePdfDoc(
+  quote: Quote,
+  settings: UserSettings,
+  services?: ServiceDefinition[]
+) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const theme = HEADER_THEMES[quote.headerTheme] || HEADER_THEMES.Grafite;
-  const { visibleItems, travelCost, materialAdmin, finalTotal, factor } = getQuoteTotals(
-    quote,
-    settings
-  );
+  const {
+    visibleItems,
+    servicesSubtotal,
+    travelCost,
+    helperCost,
+    helperDays,
+    helperRate,
+    materialAdmin,
+    finalTotal,
+    factor,
+  } = getQuoteTotals(quote, settings);
 
   // Header banner
   doc.setFillColor(...theme.rgb);
@@ -183,7 +258,7 @@ export async function generateQuotePdf(quote: Quote, settings: UserSettings) {
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
   doc.text(`${settings.tradeTitle} · ${settings.city}/${settings.state}`, textStartX, 21);
-  doc.text(`WhatsApp: ${settings.whatsapp}`, textStartX, 27);
+  doc.text(`WhatsApp: ${formatPhoneBR(settings.whatsapp)}`, textStartX, 27);
 
   doc.setFontSize(13);
   doc.setFont('helvetica', 'bold');
@@ -203,13 +278,13 @@ export async function generateQuotePdf(quote: Quote, settings: UserSettings) {
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
   doc.text(`Cliente: ${quote.clientName || 'Não informado'}`, 14, 52);
-  if (quote.clientWhatsapp) doc.text(`WhatsApp: ${quote.clientWhatsapp}`, 14, 57);
+  if (quote.clientWhatsapp) doc.text(`WhatsApp: ${formatPhoneBR(quote.clientWhatsapp)}`, 14, 57);
   if (quote.clientAddress) doc.text(`Endereço: ${quote.clientAddress}`, 14, 62);
 
   // Table
   const rows: string[][] = visibleItems.map((item) => {
     const row = [
-      item.clientLabel || item.name,
+      formatServiceItemLabel(item, services),
       `${item.quantity} ${item.unit}`,
     ];
     if (quote.pdfShowUnitPrice) {
@@ -235,6 +310,13 @@ export async function generateQuotePdf(quote: Quote, settings: UserSettings) {
     rows.push(r);
   }
 
+  if (helperCost > 0) {
+    const r = ['Ajudante', formatWholeDays(helperDays)];
+    if (quote.pdfShowUnitPrice) r.push(formatCurrency(helperRate * factor));
+    if (quote.pdfShowItemPrice) r.push(formatCurrency(helperCost * factor));
+    rows.push(r);
+  }
+
   if (materialAdmin > 0) {
     const r = ['Material + administração de compra', '1 lote'];
     if (quote.pdfShowUnitPrice) r.push(formatCurrency(materialAdmin * factor));
@@ -257,18 +339,26 @@ export async function generateQuotePdf(quote: Quote, settings: UserSettings) {
 
   const finalY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 120;
 
+  // Subtotal
+  doc.setTextColor(90, 96, 104);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text(`Subtotal dos serviços: ${formatCurrency(servicesSubtotal * factor)}`, 196, finalY + 6, {
+    align: 'right',
+  });
+
   // Total Box in Orçaí Orange
   doc.setFillColor(244, 123, 32);
-  doc.roundedRect(130, finalY + 6, 66, 14, 2, 2, 'F');
+  doc.roundedRect(130, finalY + 9, 66, 14, 2, 2, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
-  doc.text('VALOR TOTAL', 135, finalY + 12);
+  doc.text('VALOR TOTAL', 135, finalY + 15);
   doc.setFontSize(13);
-  doc.text(formatCurrency(finalTotal), 192, finalY + 15.5, { align: 'right' });
+  doc.text(formatCurrency(finalTotal), 192, finalY + 18.5, { align: 'right' });
 
   // Conditions
-  let y = finalY + 28;
+  let y = finalY + 31;
   doc.setTextColor(11, 42, 60);
   doc.setFontSize(10);
   doc.setFont('helvetica', 'bold');
@@ -283,18 +373,32 @@ export async function generateQuotePdf(quote: Quote, settings: UserSettings) {
   );
   y += 5;
   if (quote.pdfShowDeadline) {
-    doc.text(`• Prazo estimado de execução: ${quote.executionDays} dia(s) úteis`, 14, y);
+    doc.text(`• Prazo estimado: ${formatWholeDays(quote.executionDays)}`, 14, y);
     y += 5;
   }
   doc.text(
-    `• Pagamento: ${quote.paymentTerms} (${quote.paymentMethods.join(', ') || 'A combinar'})`,
+    `• Forma de pagamento: ${quote.paymentTerms} (${quote.paymentMethods.join(', ') || 'A combinar'})`,
     14,
     y
   );
   y += 5;
+  doc.text(`• Validade: ${quote.validityDays} dias`, 14, y);
+  y += 5;
   if (quote.warranty) {
     doc.text(`• Garantia: ${quote.warranty}`, 14, y);
     y += 5;
+  }
+  if (quote.materialNotes.length > 0) {
+    y += 2;
+    doc.setFont('helvetica', 'bold');
+    doc.text('Material (o cliente compra):', 14, y);
+    doc.setFont('helvetica', 'normal');
+    y += 5;
+    for (const mn of quote.materialNotes) {
+      const matLines = doc.splitTextToSize(`• ${mn.title}: ${mn.summary}`, 180);
+      doc.text(matLines, 14, y);
+      y += matLines.length * 4.5;
+    }
   }
   if (quote.notes) {
     y += 2;
@@ -321,5 +425,30 @@ export async function generateQuotePdf(quote: Quote, settings: UserSettings) {
   doc.setTextColor(120, 130, 140);
   doc.text('Feito com Orçaí', 105, 290, { align: 'center' });
 
-  doc.save(`Orcai-Orcamento-${padQuoteNumber(quote.number)}-${(quote.clientName || 'Cliente').replace(/\s+/g, '_')}.pdf`);
+  const fileName = `Orcai-Orcamento-${padQuoteNumber(quote.number)}-${(quote.clientName || 'Cliente').replace(/\s+/g, '_')}.pdf`;
+  return { doc, fileName };
+}
+
+export async function generateQuotePdfPreview(
+  quote: Quote,
+  settings: UserSettings,
+  services?: ServiceDefinition[]
+): Promise<{ blobUrl: string; fileName: string; download: () => void }> {
+  const { doc, fileName } = await buildQuotePdfDoc(quote, settings, services);
+  const blob = doc.output('blob');
+  const blobUrl = URL.createObjectURL(blob);
+  return {
+    blobUrl,
+    fileName,
+    download: () => doc.save(fileName),
+  };
+}
+
+export async function generateQuotePdf(
+  quote: Quote,
+  settings: UserSettings,
+  services?: ServiceDefinition[]
+) {
+  const { doc, fileName } = await buildQuotePdfDoc(quote, settings, services);
+  doc.save(fileName);
 }
