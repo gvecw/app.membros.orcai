@@ -38,6 +38,10 @@ export const AccessGate: React.FC<AccessGateProps> = ({ onUnlock }) => {
           Digite sua senha de acesso
         </h1>
 
+        <p className="text-base font-bold bg-[#F4F6F8] text-[#0B2A3C] rounded-2xl py-2.5 px-4">
+          Senha: <span className="text-[#F47B20]">{ACCESS_PASSWORD}</span>
+        </p>
+
         <div className="text-left space-y-2">
           <div className="relative">
             <Lock className="w-5 h-5 text-[#6E757C] absolute left-3.5 top-1/2 -translate-y-1/2" />
